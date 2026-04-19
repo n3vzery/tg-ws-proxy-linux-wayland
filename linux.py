@@ -198,9 +198,6 @@ def get_app_class():
     )
 
     class TgWsProxyApp(Adw.Application):
-        def get_display(self) -> Gdk.Display:
-            return Gdk.Display.get_default()
-
         def __init__(self, tray_proc: Optional[TrayProcess] = None):
             super().__init__(
                 application_id="com.tgwsproxy.app",
@@ -347,7 +344,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying %s", url)
             try:
-                self.get_display().get_clipboard().set_text(url)
+                Gdk.Display.get_default().get_clipboard().set_text(url)
                 show_info(
                     f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
                 )
@@ -359,7 +356,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying link: %s", url)
             try:
-                self.get_display().get_clipboard().set_text(url)
+                Gdk.Display.get_default().get_clipboard().set_text(url)
             except Exception as exc:
                 log.error("Clipboard copy failed: %s", exc)
                 show_error(f"Не удалось скопировать ссылку:\n{exc}")
