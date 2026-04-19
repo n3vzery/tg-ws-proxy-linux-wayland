@@ -7,8 +7,9 @@ import webbrowser
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import gi
-gi.require_version('Gtk', '4.0')
-gi.require_version('Adw', '1')
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from proxy import __version__, get_link_host, parse_dc_ip_list  # noqa: E402
@@ -16,13 +17,16 @@ from proxy.balancer import balancer  # noqa: E402
 from utils.update_check import RELEASES_PAGE_URL, get_status  # noqa: E402
 
 
-_CFPROXY_HELP_URL = "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/CfProxy.md"
+_CFPROXY_HELP_URL = (
+    "https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/CfProxy.md"
+)
 _CFPROXY_TEST_DCS = [1, 2, 3, 4, 5, 203]
 
 
 # ---------------------------------------------------------------------------
 # CF proxy connectivity tests (pure Python, no UI dependency)
 # ---------------------------------------------------------------------------
+
 
 def _run_cfproxy_connectivity_test(domain: str) -> dict:
     import base64
@@ -102,8 +106,7 @@ def _format_cfproxy_test_results(domain: str, results: dict) -> Tuple[str, str]:
         msg = (
             f"Домен: {domain}\n\n"
             f"\u2713 Работают: {', '.join(f'kws{dc}' for dc in ok)}\n\n"
-            f"\u2717 Недоступны:\n"
-            + "\n".join(f"  kws{dc}: {v}" for dc, v in fail)
+            f"\u2717 Недоступны:\n" + "\n".join(f"  kws{dc}: {v}" for dc, v in fail)
         )
     return title, msg
 
@@ -123,6 +126,7 @@ def _format_cfproxy_auto_test_results(ok_domain, results: dict) -> Tuple[str, st
 # ---------------------------------------------------------------------------
 # Dialog helpers (must be called from the GTK main thread)
 # ---------------------------------------------------------------------------
+
 
 def show_error(text: str, title: str = "TG WS Proxy — Ошибка") -> None:
     parent = _get_active_window()
@@ -178,6 +182,7 @@ def _get_active_window() -> Optional[Gtk.Window]:
 # Thread-safe dialog helpers (can be called from any thread)
 # ---------------------------------------------------------------------------
 
+
 def show_error_from_thread(text: str, title: str = "TG WS Proxy — Ошибка") -> None:
     GLib.idle_add(show_error, text, title)
 
@@ -204,9 +209,16 @@ def ask_yes_no_from_thread(text: str, title: str = "TG WS Proxy") -> bool:
 # Settings window
 # ---------------------------------------------------------------------------
 
+
 class ProxySettingsWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, cfg: dict, default_config: dict,
-                 on_saved: Optional[Callable[[dict], None]] = None, **kwargs):
+    def __init__(
+        self,
+        app: Adw.Application,
+        cfg: dict,
+        default_config: dict,
+        on_saved: Optional[Callable[[dict], None]] = None,
+        **kwargs,
+    ):
         super().__init__(application=app, **kwargs)
         self._cfg = cfg
         self._default_config = default_config
@@ -252,9 +264,12 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         donate_btn.add_css_class("suggested-action")
         donate_btn.add_css_class("pill")
         donate_btn.set_valign(Gtk.Align.CENTER)
-        donate_btn.connect("clicked", lambda *_: webbrowser.open(
-            "https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md"
-        ))
+        donate_btn.connect(
+            "clicked",
+            lambda *_: webbrowser.open(
+                "https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/Funding.md"
+            ),
+        )
         donate_row.add_suffix(donate_btn)
         header_group.add(donate_row)
 
@@ -425,11 +440,15 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         upd_group.set_title("Обновления")
         page.add(upd_group)
 
-        self._check_updates_row = Adw.SwitchRow(title="Проверять обновления при запуске")
+        self._check_updates_row = Adw.SwitchRow(
+            title="Проверять обновления при запуске"
+        )
         self._check_updates_row.set_active(
             bool(cfg.get("check_updates", dc.get("check_updates", True)))
         )
-        self._check_updates_row.set_tooltip_text("При запуске проверять наличие обновлений")
+        self._check_updates_row.set_tooltip_text(
+            "При запуске проверять наличие обновлений"
+        )
         upd_group.add(self._check_updates_row)
 
         st = get_status()
@@ -439,8 +458,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             upd_status = "Статус появится после фоновой проверки при запуске."
         elif st.get("has_update") and st.get("latest"):
             upd_status = (
-                f"На GitHub доступна версия {st['latest']} "
-                f"(у вас {__version__})."
+                f"На GitHub доступна версия {st['latest']} (у вас {__version__})."
             )
         elif st.get("ahead_of_release") and st.get("latest"):
             upd_status = (
@@ -469,6 +487,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             "Запускать TG WS Proxy при входе в систему через XDG autostart"
         )
         from utils.tray_common import is_autostart_enabled
+
         self._autostart_row.set_active(is_autostart_enabled())
         auto_group.add(self._autostart_row)
 
@@ -489,14 +508,18 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         btn.set_label("...")
 
         if domain:
+
             def _worker():
                 res = _run_cfproxy_connectivity_test(domain)
                 GLib.idle_add(self._on_cf_test_done, btn, domain, res, None, res)
+
             threading.Thread(target=_worker, daemon=True).start()
         else:
+
             def _worker_auto():
                 ok_domain, res = _run_cfproxy_auto_test(balancer.domains)
                 GLib.idle_add(self._on_cf_test_done, btn, ok_domain, res, True, res)
+
             threading.Thread(target=_worker_auto, daemon=True).start()
 
     def _on_cf_test_done(self, btn, domain, results, is_auto, *args) -> None:
@@ -515,15 +538,19 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             return
 
         from utils.tray_common import save_config, set_autostart_enabled
+
         save_config(merged)
         set_autostart_enabled(bool(merged.get("autostart", False)))
 
         if self._on_saved:
             self._on_saved(merged)
 
-        if ask_yes_no("Настройки сохранены.\n\nПерезапустить прокси сейчас?", "Перезапустить?"):
+        if ask_yes_no(
+            "Настройки сохранены.\n\nПерезапустить прокси сейчас?", "Перезапустить?"
+        ):
             import threading
             from utils.tray_common import restart_proxy
+
             threading.Thread(
                 target=lambda: restart_proxy(merged, show_error_from_thread),
                 daemon=True,
@@ -583,9 +610,16 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
 # First-run window
 # ---------------------------------------------------------------------------
 
+
 class FirstRunWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, cfg: dict, default_config: dict,
-                 on_done: Optional[Callable[[bool], None]] = None, **kwargs):
+    def __init__(
+        self,
+        app: Adw.Application,
+        cfg: dict,
+        default_config: dict,
+        on_done: Optional[Callable[[bool], None]] = None,
+        **kwargs,
+    ):
         super().__init__(application=app, **kwargs)
         self._on_done = on_done
         self.set_title("TG WS Proxy")

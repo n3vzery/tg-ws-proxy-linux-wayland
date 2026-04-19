@@ -95,7 +95,7 @@ jobs:
           Section: net
           Priority: optional
           Architecture: amd64
-          Maintainer: Flowseal
+          Maintainer: n3vzery
           Depends: libgtk-4-1, libadwaita-1-0
           Description: Telegram Desktop WebSocket Bridge Proxy
            MTProto/WebSocket bridge proxy for Telegram Desktop with a system tray icon and GTK4/Adwaita UI.
@@ -136,7 +136,7 @@ jobs:
             --title "TG WS Proxy ${{ github.event.inputs.version }}" \
             --notes "##
 
-          ### [❤️ Поддержать развитие проекта](https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md)" || echo "Release already exists"
+          ### [❤️ Поддержать развитие проекта](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/Funding.md)" || echo "Release already exists"
           gh release upload "${{ github.event.inputs.version }}" dist/* --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
