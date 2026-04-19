@@ -33,10 +33,10 @@ jobs:
             gir1.2-gtk-4.0 \
             gir1.2-adw-1 \
             gir1.2-ayatanaappindicator3-0.1 \
+            gir1.2-dbusmenu-glib-0.4 \
             libgtk-4-dev \
             libadwaita-1-dev \
-            gobject-introspection \
-            imagemagick
+            gobject-introspection
 
       - name: Create venv with system site-packages
         run: python3 -m venv --system-site-packages .venv
@@ -48,7 +48,7 @@ jobs:
           .venv/bin/pip install "pyinstaller==6.13.0"
 
       - name: Verify icon.png
-        run: file icon.png && identify icon.png || true
+        run: file icon.png
 
       - name: Build binary with PyInstaller
         run: .venv/bin/pyinstaller packaging/linux.spec --noconfirm
@@ -95,7 +95,7 @@ jobs:
           Priority: optional
           Architecture: amd64
           Maintainer: Flowseal
-          Depends: libgtk-4-1, libadwaita-1-0, libayatana-appindicator3-1
+          Depends: libgtk-4-1, libadwaita-1-0, libayatana-appindicator3-1, libdbusmenu-glib4
           Description: Telegram Desktop WebSocket Bridge Proxy
            MTProto/WebSocket bridge proxy for Telegram Desktop with GTK4/Adwaita tray UI.
           EOF
