@@ -344,7 +344,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying %s", url)
             try:
-                Gdk.Display.get_default().get_clipboard().set_text(url)
+                Gdk.Display.get_default().get_clipboard().set(url)
                 show_info(
                     f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
                 )
@@ -356,7 +356,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying link: %s", url)
             try:
-                Gdk.Display.get_default().get_clipboard().set_text(url)
+                Gdk.Display.get_default().get_clipboard().set(url)
             except Exception as exc:
                 log.error("Clipboard copy failed: %s", exc)
                 show_error(f"Не удалось скопировать ссылку:\n{exc}")
