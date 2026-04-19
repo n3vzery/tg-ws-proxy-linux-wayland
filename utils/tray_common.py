@@ -122,6 +122,7 @@ def release_lock() -> None:
 
 # config
 
+
 def load_config() -> dict:
     ensure_dirs()
     if CONFIG_FILE.exists():
@@ -153,7 +154,7 @@ def setup_logging(verbose: bool = False, log_max_mb: float = 5) -> None:
     level = logging.DEBUG if verbose else logging.INFO
     root = logging.getLogger()
     root.setLevel(level)
-    logging.getLogger('asyncio').setLevel(logging.WARNING)
+    logging.getLogger("asyncio").setLevel(logging.WARNING)
 
     fh = logging.handlers.RotatingFileHandler(
         str(LOG_FILE),
@@ -174,7 +175,9 @@ def setup_logging(verbose: bool = False, log_max_mb: float = 5) -> None:
 
 # autostart (XDG)
 
-AUTOSTART_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart"
+AUTOSTART_DIR = (
+    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart"
+)
 AUTOSTART_DESKTOP_NAME = "tg-ws-proxy.desktop"
 
 
@@ -190,7 +193,7 @@ def set_autostart_enabled(enabled: bool) -> None:
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=TG WS Proxy\n"
-            "Exec=tg-ws-proxy-tray-linux\n"
+            f'Exec="{sys.executable}"\n'
             "Icon=tg-ws-proxy\n"
             "Terminal=false\n"
             "X-GNOME-Autostart-enabled=true\n",
@@ -249,8 +252,12 @@ def apply_proxy_config(cfg: dict) -> bool:
     pc.buffer_size = max(4, cfg.get("buf_kb", DEFAULT_CONFIG["buf_kb"])) * 1024
     pc.pool_size = max(0, cfg.get("pool_size", DEFAULT_CONFIG["pool_size"]))
     pc.fallback_cfproxy = cfg.get("cfproxy", DEFAULT_CONFIG["cfproxy"])
-    pc.fallback_cfproxy_priority = cfg.get("cfproxy_priority", DEFAULT_CONFIG["cfproxy_priority"])
-    pc.cfproxy_user_domain = cfg.get("cfproxy_user_domain", DEFAULT_CONFIG["cfproxy_user_domain"])
+    pc.fallback_cfproxy_priority = cfg.get(
+        "cfproxy_priority", DEFAULT_CONFIG["cfproxy_priority"]
+    )
+    pc.cfproxy_user_domain = cfg.get(
+        "cfproxy_user_domain", DEFAULT_CONFIG["cfproxy_user_domain"]
+    )
     return True
 
 
@@ -341,6 +348,7 @@ def check_ipv6_warning(show_info: Callable[[str, str], None]) -> None:
 
 # update check
 
+
 def maybe_notify_update(
     cfg: dict,
     is_exiting: Callable[[], bool],
@@ -375,6 +383,7 @@ def maybe_notify_update(
 
 
 # common bootstrap
+
 
 def bootstrap(cfg: dict) -> None:
     save_config(cfg)
