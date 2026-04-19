@@ -13,7 +13,7 @@ requires-python = ">=3.9"
 license = { name = "MIT", file = "LICENSE" }
 
 authors = [
-    { name = "Flowseal" }
+    { name = "n3vzery" }
 ]
 
 keywords = [
@@ -46,8 +46,8 @@ tg-ws-proxy = "proxy.tg_ws_proxy:main"
 tg-ws-proxy-tray-linux = "linux:main"
 
 [project.urls]
-Source = "https://github.com/Flowseal/tg-ws-proxy"
-Issues = "https://github.com/Flowseal/tg-ws-proxy/issues"
+Source = "https://github.com/n3vzery/tg-ws-proxy-linux-wayland"
+Issues = "https://github.com/n3vzery/tg-ws-proxy-linux-wayland/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["proxy", "ui", "utils"]

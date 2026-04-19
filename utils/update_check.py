@@ -4,6 +4,7 @@
 Ограничение частоты запросов: не чаще одного раза в час на машину (кэш в каталоге
 данных приложения). Поддерживается If-None-Match (ETag) для ответа 304.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-REPO = "Flowseal/tg-ws-proxy"
+REPO = "n3vzery/tg-ws-proxy-linux-wayland"
 RELEASES_LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{REPO}/releases/latest"
 
@@ -41,7 +42,9 @@ def _cache_file() -> Optional[Path]:
             root = Path.home() / "Library/Application Support/TgWsProxy"
         else:
             xdg = os.environ.get("XDG_CONFIG_HOME")
-            root = (Path(xdg).expanduser() if xdg else Path.home() / ".config") / "TgWsProxy"
+            root = (
+                Path(xdg).expanduser() if xdg else Path.home() / ".config"
+            ) / "TgWsProxy"
         root.mkdir(parents=True, exist_ok=True)
         return root / ".update_check_cache.json"
     except OSError:
@@ -96,7 +99,9 @@ def _version_gt(a: str, b: str) -> bool:
 
 
 def _apply_release_tag(
-    tag: str, html_url: str, current_version: str,
+    tag: str,
+    html_url: str,
+    current_version: str,
 ) -> None:
     global _state
     if not tag:
@@ -110,9 +115,7 @@ def _apply_release_tag(
     _state["latest"] = latest_clean
     _state["html_url"] = html_url.strip() or RELEASES_PAGE_URL
     _state["has_update"] = _version_gt(latest_clean, cur)
-    _state["ahead_of_release"] = bool(latest_clean) and _version_gt(
-        cur, latest_clean
-    )
+    _state["ahead_of_release"] = bool(latest_clean) and _version_gt(cur, latest_clean)
 
 
 def fetch_latest_release(
@@ -202,13 +205,18 @@ def run_check(current_version: str) -> None:
         cache["html_url"] = html_url
         cache.pop("last_error", None)
         _save_cache(cache_path, cache)
-    except (HTTPError, URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError) as e:
+    except (
+        HTTPError,
+        URLError,
+        OSError,
+        TimeoutError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as e:
         cache["last_attempt_at"] = now
         msg = str(e)
         if isinstance(e, HTTPError) and e.code == 403:
-            msg = (
-                "GitHub API вернул 403 (лимит или доступ). Повторите позже."
-            )
+            msg = "GitHub API вернул 403 (лимит или доступ). Повторите позже."
         cache["last_error"] = msg
         _save_cache(cache_path, cache)
         _state["error"] = msg
