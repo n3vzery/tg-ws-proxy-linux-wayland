@@ -32,6 +32,8 @@ a = Analysis(
         'gi.repository.Gio',
         'gi.repository.Adw',
         'gi.repository.AyatanaAppIndicator3',
+        'locale',
+        'gettext',
         'cryptography.hazmat.primitives.ciphers',
         'cryptography.hazmat.primitives.ciphers.algorithms',
         'cryptography.hazmat.primitives.ciphers.modes',

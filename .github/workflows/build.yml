@@ -35,7 +35,8 @@ jobs:
             gir1.2-ayatanaappindicator3-0.1 \
             libgtk-4-dev \
             libadwaita-1-dev \
-            gobject-introspection
+            gobject-introspection \
+            imagemagick
 
       - name: Create venv with system site-packages
         run: python3 -m venv --system-site-packages .venv
@@ -45,6 +46,9 @@ jobs:
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install .
           .venv/bin/pip install "pyinstaller==6.13.0"
+
+      - name: Verify icon.png
+        run: file icon.png && identify icon.png || true
 
       - name: Build binary with PyInstaller
         run: .venv/bin/pyinstaller packaging/linux.spec --noconfirm
