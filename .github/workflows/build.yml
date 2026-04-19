@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Install system dependencies
         run: |
@@ -32,8 +32,6 @@ jobs:
             python3-gi \
             gir1.2-gtk-4.0 \
             gir1.2-adw-1 \
-            gir1.2-ayatanaappindicator3-0.1 \
-            gir1.2-dbusmenu-glib-0.4 \
             libgtk-4-dev \
             libadwaita-1-dev \
             gobject-introspection
@@ -95,9 +93,9 @@ jobs:
           Priority: optional
           Architecture: amd64
           Maintainer: Flowseal
-          Depends: libgtk-4-1, libadwaita-1-0, libayatana-appindicator3-1, libdbusmenu-glib4
+          Depends: libgtk-4-1, libadwaita-1-0
           Description: Telegram Desktop WebSocket Bridge Proxy
-           MTProto/WebSocket bridge proxy for Telegram Desktop with GTK4/Adwaita tray UI.
+           MTProto/WebSocket bridge proxy for Telegram Desktop with a system tray icon and GTK4/Adwaita UI.
           EOF
 
           dpkg-deb --build --root-owner-group \
@@ -105,7 +103,7 @@ jobs:
             "dist/TgWsProxy_linux_amd64.deb"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: TgWsProxy-linux
           path: |
@@ -117,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event.inputs.make_release == 'true' }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v4
         with:
           pattern: TgWsProxy*
           path: dist
