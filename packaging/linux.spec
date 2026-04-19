@@ -23,12 +23,12 @@ dbusmenu_so_extra = []
 for d in typelib_dirs:
     dbmenu_tl = os.path.join(d, 'Dbusmenu-0.4.typelib')
     if os.path.exists(dbmenu_tl):
-        dbusmenu_typelib_extra.append(('gi_typelibs', dbmenu_tl, 'DATA'))
+        dbusmenu_typelib_extra.append((dbmenu_tl, 'gi_typelibs'))
 for lib_dir in glob.glob('/usr/lib/*/'):
     for so_name in ['libdbusmenu-glib.so.4', 'libdbusmenu-glib.so']:
         so_path = os.path.join(lib_dir, so_name)
         if os.path.exists(so_path):
-            dbusmenu_so_extra.append(('', so_path, 'BINARY'))
+            dbusmenu_so_extra.append((so_path, '.'))
             break
 
 a = Analysis(
