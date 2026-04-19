@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import locale
+import gettext
 import os
 import subprocess
 import sys
 import threading
+import traceback
 from typing import Optional
+
+try:
+    locale.setlocale(locale.LC_ALL, '')
+except locale.Error:
+    pass
 
 import gi
 gi.require_version('Gtk', '4.0')
@@ -49,6 +57,9 @@ class TgWsProxyApp(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
 
+        style_manager = self.get_style_manager()
+        style_manager.set_color_scheme(Adw.ColorScheme.PREFER_LIGHT)
+
         actions = {
             "open-telegram": self._on_open_in_telegram,
             "copy-link": self._on_copy_link,
@@ -63,9 +74,8 @@ class TgWsProxyApp(Adw.Application):
             self.add_action(action)
 
     def do_activate(self) -> None:
-        win = self.get_active_window()
-        if win is None:
-            pass
+        Adw.Application.do_activate(self)
+        self.hold()
 
         start_proxy(_config, show_error_from_thread)
         maybe_notify_update(_config, lambda: _exiting, ask_yes_no_from_thread)
@@ -206,7 +216,7 @@ class TgWsProxyApp(Adw.Application):
         win.present()
 
 
-def main() -> None:
+def _real_main() -> None:
     global _config
 
     if not acquire_lock():
@@ -222,6 +232,38 @@ def main() -> None:
     finally:
         stop_proxy()
         release_lock()
+
+
+def main() -> None:
+    try:
+        _real_main()
+    except Exception as exc:
+        tb = traceback.format_exc()
+        try:
+            ensure_dirs()
+            LOG_FILE.write_text(f"Fatal error: {exc}\n{tb}\n", encoding="utf-8")
+        except Exception:
+            pass
+        try:
+            import gi
+            gi.require_version('Gtk', '4.0')
+            from gi.repository import Gtk, GLib
+
+            def _show_fatal():
+                dlg = Gtk.MessageDialog(
+                    modal=True,
+                    message_type=Gtk.MessageType.ERROR,
+                    buttons=Gtk.ButtonsType.OK,
+                    text="TG WS Proxy — Критическая ошибка",
+                )
+                dlg.set_property("secondary-text", str(exc))
+                dlg.connect("response", lambda d, r: d.destroy())
+                dlg.show()
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(_show_fatal)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
