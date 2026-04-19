@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import locale
-import gettext
 import os
 import subprocess
 import sys
@@ -11,30 +10,43 @@ from pathlib import Path
 from typing import Optional
 
 try:
-    locale.setlocale(locale.LC_ALL, '')
+    locale.setlocale(locale.LC_ALL, "")
 except locale.Error:
-    os.environ.setdefault('LC_ALL', 'C')
+    os.environ.setdefault("LC_ALL", "C")
 
 import gi
-gi.require_version('Gtk', '4.0')
-gi.require_version('Adw', '1')
-gi.require_version('AyatanaAppIndicator3', '0.1')
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("AyatanaAppIndicator3", "0.1")
 try:
-    gi.require_version('Dbusmenu', '0.4')
+    gi.require_version("Dbusmenu", "0.4")
 except ValueError:
     pass
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib  # noqa: E402
 
 import pyperclip  # noqa: E402
 
 from proxy import get_link_host  # noqa: E402
 
 from utils.tray_common import (  # noqa: E402
-    APP_NAME, DEFAULT_CONFIG, FIRST_RUN_MARKER, LOG_FILE,
-    acquire_lock, bootstrap, check_ipv6_warning,
-    ensure_dirs, get_icon_path, load_config, log,
-    maybe_notify_update, release_lock, restart_proxy,
-    start_proxy, stop_proxy, tg_proxy_url,
+    APP_NAME,
+    DEFAULT_CONFIG,
+    FIRST_RUN_MARKER,
+    LOG_FILE,
+    acquire_lock,
+    bootstrap,
+    check_ipv6_warning,
+    ensure_dirs,
+    get_icon_path,
+    load_config,
+    log,
+    maybe_notify_update,
+    release_lock,
+    restart_proxy,
+    start_proxy,
+    stop_proxy,
+    tg_proxy_url,
 )
 from ui.gtk_tray_ui import (  # noqa: E402
     FirstRunWindow,
@@ -60,7 +72,11 @@ class TgWsProxyApp(Adw.Application):
         self._indicator = None
 
     def do_startup(self) -> None:
-        GLib.log_set_handler("Adwaita", GLib.LogLevelFlags.LEVEL_WARNING | GLib.LogLevelFlags.LEVEL_CRITICAL, lambda *args: None)
+        GLib.log_set_handler(
+            "Adwaita",
+            GLib.LogLevelFlags.LEVEL_WARNING | GLib.LogLevelFlags.LEVEL_CRITICAL,
+            lambda *args: None,
+        )
 
         Adw.Application.do_startup(self)
 
@@ -84,22 +100,41 @@ class TgWsProxyApp(Adw.Application):
         Adw.Application.do_activate(self)
         self.hold()
 
+        log.info("Activating application")
         start_proxy(_config, show_error_from_thread)
         maybe_notify_update(_config, lambda: _exiting, ask_yes_no_from_thread)
         self._setup_indicator()
+
+        is_first_run = not FIRST_RUN_MARKER.exists()
+        log.info("Check first run: %s", is_first_run)
         self._show_first_run()
+
+        if self._indicator is None:
+            log.warning("System tray indicator could not be initialized")
+            if not is_first_run:
+                log.info(
+                    "Not first run and no tray, showing settings window as fallback"
+                )
+                self._on_edit_config()
+
         check_ipv6_warning(show_info_from_thread)
 
     def _setup_indicator(self) -> None:
+        log.info("Starting tray indicator setup")
         try:
             from gi.repository import AyatanaAppIndicator3 as AppIndicator
+
             log.info("AyatanaAppIndicator3 imported successfully")
         except ImportError as e:
             log.warning("AyatanaAppIndicator3 not available: %s; tray icon disabled", e)
             return
 
         icon_path = get_icon_path()
-        log.info("Icon path from get_icon_path(): %s (exists=%s)", icon_path, icon_path.exists())
+        log.info(
+            "Icon path from get_icon_path(): %s (exists=%s)",
+            icon_path,
+            icon_path.exists(),
+        )
 
         if not icon_path.exists() or icon_path.stat().st_size < 1000:
             icon_path = self._generate_icon()
@@ -114,12 +149,19 @@ class TgWsProxyApp(Adw.Application):
         log.info("AppIndicator created, status set to ACTIVE")
 
         if icon_path and icon_path.exists():
-            log.info("Setting icon: path=%s, parent=%s, stem=%s", icon_path, icon_path.parent, icon_path.stem)
+            log.info(
+                "Setting icon: path=%s, parent=%s, stem=%s",
+                icon_path,
+                icon_path.parent,
+                icon_path.stem,
+            )
             try:
                 self._indicator.set_icon_full(str(icon_path), APP_NAME)
                 log.info("Icon set with absolute path approach")
             except Exception as e:
-                log.warning("Absolute path icon failed (%s), trying theme path approach", e)
+                log.warning(
+                    "Absolute path icon failed (%s), trying theme path approach", e
+                )
                 try:
                     self._indicator.set_icon_theme_path(str(icon_path.parent))
                     self._indicator.set_icon_full(icon_path.stem, APP_NAME)
@@ -145,7 +187,9 @@ class TgWsProxyApp(Adw.Application):
         except Exception as e:
             log.error("Failed to set AppIndicator menu: %s", e)
 
-        log.info("AppIndicator setup complete, status: %s", self._indicator.get_status())
+        log.info(
+            "AppIndicator setup complete, status: %s", self._indicator.get_status()
+        )
 
     def _generate_icon(self) -> Optional[Path]:
         """Generate a simple icon.png if the bundled one is missing or too small."""
@@ -194,9 +238,15 @@ class TgWsProxyApp(Adw.Application):
                 for x in range(size):
                     idx = (y * size + x) * 4
                     is_t = False
-                    if letter_top <= y < letter_top + bar_height and letter_left <= x < letter_right:
+                    if (
+                        letter_top <= y < letter_top + bar_height
+                        and letter_left <= x < letter_right
+                    ):
                         is_t = True
-                    if letter_top + bar_height <= y < letter_bottom and stem_left <= x < stem_right:
+                    if (
+                        letter_top + bar_height <= y < letter_bottom
+                        and stem_left <= x < stem_right
+                    ):
                         is_t = True
                     if is_t and pixels[idx + 3] > 0:
                         pixels[idx] = 255
@@ -206,26 +256,28 @@ class TgWsProxyApp(Adw.Application):
 
             def _png_chunk(chunk_type, data):
                 c = chunk_type + data
-                crc = struct.pack('>I', zlib.crc32(c) & 0xffffffff)
-                return struct.pack('>I', len(data)) + c + crc
+                crc = struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+                return struct.pack(">I", len(data)) + c + crc
 
-            sig = b'\x89PNG\r\n\x1a\n'
-            ihdr_data = struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)
-            ihdr = _png_chunk(b'IHDR', ihdr_data)
+            sig = b"\x89PNG\r\n\x1a\n"
+            ihdr_data = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+            ihdr = _png_chunk(b"IHDR", ihdr_data)
 
-            raw_rows = b''
+            raw_rows = b""
             for y in range(size):
-                raw_rows += b'\x00'
+                raw_rows += b"\x00"
                 for x in range(size):
                     idx = (y * size + x) * 4
-                    raw_rows += bytes(pixels[idx:idx + 4])
+                    raw_rows += bytes(pixels[idx : idx + 4])
 
-            idat = _png_chunk(b'IDAT', zlib.compress(raw_rows, 9))
-            iend = _png_chunk(b'IEND', b'')
+            idat = _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
+            iend = _png_chunk(b"IEND", b"")
             png_data = sig + ihdr + idat + iend
 
             icon_path.write_bytes(png_data)
-            log.info("Generated fallback icon at %s (%d bytes)", icon_path, len(png_data))
+            log.info(
+                "Generated fallback icon at %s (%d bytes)", icon_path, len(png_data)
+            )
             return icon_path
         except Exception as exc:
             log.warning("Failed to generate icon: %s", exc)
@@ -235,6 +287,7 @@ class TgWsProxyApp(Adw.Application):
         """Build a Dbusmenu.Menuitem tree for AppIndicator."""
         try:
             from gi.repository import Dbusmenu
+
             log.info("Dbusmenu imported successfully")
         except ImportError as e:
             log.warning("Dbusmenu not available: %s; falling back to Gio.Menu", e)
@@ -264,7 +317,9 @@ class TgWsProxyApp(Adw.Application):
             else:
                 item = Dbusmenu.Menuitem()
                 item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, label)
-                item.connect("item-activated", lambda mi, a=action_name: self._activate_action(a))
+                item.connect(
+                    "item-activated", lambda mi, a=action_name: self._activate_action(a)
+                )
             root.child_append(item)
 
         return root
@@ -348,7 +403,10 @@ class TgWsProxyApp(Adw.Application):
             self._refresh_menu()
 
         self._settings_window = ProxySettingsWindow(
-            self, cfg, DEFAULT_CONFIG, on_saved=on_saved,
+            self,
+            cfg,
+            DEFAULT_CONFIG,
+            on_saved=on_saved,
         )
         self._settings_window.connect("close-request", self._on_settings_closed)
         self._settings_window.present()
@@ -361,13 +419,17 @@ class TgWsProxyApp(Adw.Application):
         log.info("Opening log file: %s", LOG_FILE)
         if LOG_FILE.exists():
             env = {
-                k: v for k, v in os.environ.items()
+                k: v
+                for k, v in os.environ.items()
                 if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
             }
             subprocess.Popen(
-                ["xdg-open", str(LOG_FILE)], env=env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL, start_new_session=True,
+                ["xdg-open", str(LOG_FILE)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
             )
         else:
             show_info("Файл логов ещё не создан.")
@@ -391,7 +453,10 @@ class TgWsProxyApp(Adw.Application):
                 self._on_open_in_telegram()
 
         win = FirstRunWindow(
-            self, _config, DEFAULT_CONFIG, on_done=on_done,
+            self,
+            _config,
+            DEFAULT_CONFIG,
+            on_done=on_done,
         )
         win.present()
 
@@ -418,15 +483,17 @@ def main() -> None:
     try:
         _real_main()
     except Exception as exc:
+        error_msg = str(exc)
         tb = traceback.format_exc()
         try:
             ensure_dirs()
-            LOG_FILE.write_text(f"Fatal error: {exc}\n{tb}\n", encoding="utf-8")
+            LOG_FILE.write_text(f"Fatal error: {error_msg}\n{tb}\n", encoding="utf-8")
         except Exception:
             pass
         try:
             import gi
-            gi.require_version('Gtk', '4.0')
+
+            gi.require_version("Gtk", "4.0")
             from gi.repository import Gtk, GLib
 
             def _show_fatal():
@@ -436,7 +503,7 @@ def main() -> None:
                     buttons=Gtk.ButtonsType.OK,
                     text="TG WS Proxy — Критическая ошибка",
                 )
-                dlg.set_property("secondary-text", str(exc))
+                dlg.set_property("secondary-text", error_msg)
                 dlg.connect("response", lambda d, r: d.destroy())
                 dlg.show()
                 return GLib.SOURCE_REMOVE
