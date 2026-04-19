@@ -4,281 +4,223 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from typing import Optional
 
-import customtkinter as ctk
-import pyperclip
-import pystray
-from PIL import Image, ImageTk
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+gi.require_version('AyatanaAppIndicator3', '0.1')
+from gi.repository import Adw, Gio  # noqa: E402
 
-from proxy import get_link_host
+import pyperclip  # noqa: E402
 
-from utils.tray_common import (
+from proxy import get_link_host  # noqa: E402
+
+from utils.tray_common import (  # noqa: E402
     APP_NAME, DEFAULT_CONFIG, FIRST_RUN_MARKER, LOG_FILE,
-    acquire_lock, bootstrap, check_ipv6_warning, ctk_run_dialog,
-    ensure_ctk_thread, ensure_dirs, load_config, load_icon, log,
-    maybe_notify_update, quit_ctk, release_lock, restart_proxy,
-    save_config, start_proxy, stop_proxy, tg_proxy_url,
+    acquire_lock, bootstrap, check_ipv6_warning,
+    ensure_dirs, get_icon_path, load_config, log,
+    maybe_notify_update, release_lock, restart_proxy,
+    start_proxy, stop_proxy, tg_proxy_url,
 )
-from ui.ctk_tray_ui import (
-    install_tray_config_buttons, install_tray_config_form,
-    populate_first_run_window, tray_settings_scroll_and_footer,
-    validate_config_form,
-)
-from ui.ctk_theme import (
-    CONFIG_DIALOG_FRAME_PAD, CONFIG_DIALOG_SIZE, FIRST_RUN_SIZE,
-    create_ctk_toplevel, ctk_theme_for_platform, main_content_frame,
+from ui.gtk_tray_ui import (  # noqa: E402
+    FirstRunWindow,
+    ProxySettingsWindow,
+    ask_yes_no_from_thread,
+    show_error,
+    show_error_from_thread,
+    show_info,
+    show_info_from_thread,
 )
 
-_tray_icon: Optional[object] = None
 _config: dict = {}
 _exiting = False
 
-# dialogs (tkinter messagebox)
 
-
-def _msgbox(kind: str, text: str, title: str, **kw):
-    import tkinter as _tk
-    from tkinter import messagebox as _mb
-
-    root = _tk.Tk()
-    root.withdraw()
-    try:
-        root.attributes("-topmost", True)
-    except Exception:
-        pass
-    result = getattr(_mb, kind)(title, text, parent=root, **kw)
-    root.destroy()
-    return result
-
-
-def _show_error(text: str, title: str = "TG WS Proxy — Ошибка") -> None:
-    _msgbox("showerror", text, title)
-
-
-def _show_info(text: str, title: str = "TG WS Proxy") -> None:
-    _msgbox("showinfo", text, title)
-
-
-def _ask_yes_no(text: str, title: str = "TG WS Proxy") -> bool:
-    return bool(_msgbox("askyesno", text, title))
-
-
-def _apply_window_icon(root) -> None:
-    icon_img = load_icon()
-    if icon_img:
-        root._ctk_icon_photo = ImageTk.PhotoImage(icon_img.resize((64, 64)))
-        root.iconphoto(False, root._ctk_icon_photo)
-
-
-# tray callbacks
-
-
-def _on_open_in_telegram(icon=None, item=None) -> None:
-    url = tg_proxy_url(_config)
-    log.info("Copying %s", url)
-    try:
-        pyperclip.copy(url)
-        _show_info(
-            f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
+class TgWsProxyApp(Adw.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.tgwsproxy.app",
+            flags=Gio.ApplicationFlags.FLAGS_NONE,
         )
-    except Exception as exc:
-        log.error("Clipboard copy failed: %s", exc)
-        _show_error(f"Не удалось скопировать ссылку:\n{exc}")
+        self._settings_window: Optional[ProxySettingsWindow] = None
+        self._indicator = None
 
+    def do_startup(self) -> None:
+        Adw.Application.do_startup(self)
 
-def _on_copy_link(icon=None, item=None) -> None:
-    url = tg_proxy_url(_config)
-    log.info("Copying link: %s", url)
-    try:
-        pyperclip.copy(url)
-    except Exception as exc:
-        log.error("Clipboard copy failed: %s", exc)
-        _show_error(f"Не удалось скопировать ссылку:\n{exc}")
+        actions = {
+            "open-telegram": self._on_open_in_telegram,
+            "copy-link": self._on_copy_link,
+            "restart": self._on_restart,
+            "settings": self._on_edit_config,
+            "open-logs": self._on_open_logs,
+            "quit": self._on_quit,
+        }
+        for name, callback in actions.items():
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", callback)
+            self.add_action(action)
 
+    def do_activate(self) -> None:
+        win = self.get_active_window()
+        if win is None:
+            pass
 
-def _on_restart(icon=None, item=None) -> None:
-    threading.Thread(
-        target=lambda: restart_proxy(_config, _show_error), daemon=True
-    ).start()
+        start_proxy(_config, show_error_from_thread)
+        maybe_notify_update(_config, lambda: _exiting, ask_yes_no_from_thread)
+        self._setup_indicator()
+        self._show_first_run()
+        check_ipv6_warning(show_info_from_thread)
 
+    def _setup_indicator(self) -> None:
+        try:
+            from gi.repository import AyatanaAppIndicator3 as AppIndicator
+        except ImportError:
+            log.warning("AyatanaAppIndicator3 not available; tray icon disabled")
+            return
 
-def _on_edit_config(icon=None, item=None) -> None:
-    threading.Thread(target=_edit_config_dialog, daemon=True).start()
-
-
-def _on_open_logs(icon=None, item=None) -> None:
-    log.info("Opening log file: %s", LOG_FILE)
-    if LOG_FILE.exists():
-        env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")}
-        subprocess.Popen(
-            ["xdg-open", str(LOG_FILE)], env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL, start_new_session=True,
+        self._indicator = AppIndicator.Indicator.new(
+            APP_NAME,
+            APP_NAME.lower(),
+            AppIndicator.IndicatorCategory.APPLICATION_STATUS,
         )
-    else:
-        _show_info("Файл логов ещё не создан.")
+        self._indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        icon_path = get_icon_path()
+        if icon_path.exists():
+            self._indicator.set_icon_theme_path(str(icon_path.parent))
+            self._indicator.set_icon_full(str(icon_path.stem), APP_NAME)
+        self._indicator.set_menu(self._build_menu())
 
+    def _build_menu(self) -> Gio.Menu:
+        menu = Gio.Menu()
+        host = _config.get("host", DEFAULT_CONFIG["host"])
+        port = _config.get("port", DEFAULT_CONFIG["port"])
+        link_host = get_link_host(host)
 
-def _on_exit(icon=None, item=None) -> None:
-    global _exiting
-    if _exiting:
-        os._exit(0)
-        return
-    _exiting = True
-    log.info("User requested exit")
-    quit_ctk()
-    threading.Thread(target=lambda: (time.sleep(3), os._exit(0)), daemon=True, name="force-exit").start()
-    if icon:
-        icon.stop()
+        section1 = Gio.Menu()
+        section1.append(f"Открыть в Telegram ({link_host}:{port})", "app.open-telegram")
+        section1.append("Скопировать ссылку", "app.copy-link")
+        menu.append_section(None, section1)
 
+        section2 = Gio.Menu()
+        section2.append("Перезапустить прокси", "app.restart")
+        section2.append("Настройки...", "app.settings")
+        section2.append("Открыть логи", "app.open-logs")
+        menu.append_section(None, section2)
 
-# settings dialog
+        section3 = Gio.Menu()
+        section3.append("Выход", "app.quit")
+        menu.append_section(None, section3)
 
+        return menu
 
-def _edit_config_dialog() -> None:
-    if not ensure_ctk_thread(ctk, _config.get("appearance", "auto")):
-        _show_error("customtkinter не установлен.")
-        return
+    def _refresh_menu(self) -> None:
+        if self._indicator:
+            self._indicator.set_menu(self._build_menu())
 
-    cfg = dict(_config)
+    def _on_open_in_telegram(self, action=None, param=None) -> None:
+        url = tg_proxy_url(_config)
+        log.info("Copying %s", url)
+        try:
+            pyperclip.copy(url)
+            show_info(
+                f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
+            )
+        except Exception as exc:
+            log.error("Clipboard copy failed: %s", exc)
+            show_error(f"Не удалось скопировать ссылку:\n{exc}")
 
-    def _build(done: threading.Event) -> None:
-        theme = ctk_theme_for_platform()
-        w, h = CONFIG_DIALOG_SIZE
-        root = create_ctk_toplevel(
-            ctk, title="TG WS Proxy — Настройки", width=w, height=h, theme=theme,
-            after_create=_apply_window_icon,
-        )
-        fpx, fpy = CONFIG_DIALOG_FRAME_PAD
-        frame = main_content_frame(ctk, root, theme, padx=fpx, pady=fpy)
-        scroll, footer = tray_settings_scroll_and_footer(ctk, frame, theme)
-        widgets = install_tray_config_form(ctk, scroll, theme, cfg, DEFAULT_CONFIG, show_autostart=False)
+    def _on_copy_link(self, action=None, param=None) -> None:
+        url = tg_proxy_url(_config)
+        log.info("Copying link: %s", url)
+        try:
+            pyperclip.copy(url)
+        except Exception as exc:
+            log.error("Clipboard copy failed: %s", exc)
+            show_error(f"Не удалось скопировать ссылку:\n{exc}")
 
-        def _finish() -> None:
-            root.destroy()
-            done.set()
+    def _on_restart(self, action=None, param=None) -> None:
+        threading.Thread(
+            target=lambda: restart_proxy(_config, show_error_from_thread), daemon=True
+        ).start()
 
-        def on_save() -> None:
-            from tkinter import messagebox
-            merged = validate_config_form(widgets, DEFAULT_CONFIG, include_autostart=False)
-            if isinstance(merged, str):
-                messagebox.showerror("TG WS Proxy — Ошибка", merged, parent=root)
-                return
-            save_config(merged)
+    def _on_edit_config(self, action=None, param=None) -> None:
+        if self._settings_window is not None:
+            self._settings_window.present()
+            return
+
+        cfg = dict(_config)
+
+        def on_saved(merged: dict) -> None:
             _config.update(merged)
             log.info("Config saved: %s", merged)
-            _tray_icon.menu = _build_menu()
+            self._refresh_menu()
 
-            do_restart = messagebox.askyesno(
-                "Перезапустить?",
-                "Настройки сохранены.\n\nПерезапустить прокси сейчас?",
-                parent=root,
-            )
-            _finish()
-            if do_restart:
-                threading.Thread(target=lambda: restart_proxy(_config, _show_error), daemon=True).start()
-
-        root.protocol("WM_DELETE_WINDOW", _finish)
-        install_tray_config_buttons(ctk, footer, theme, on_save=on_save, on_cancel=_finish)
-
-    ctk_run_dialog(_build)
-
-
-# first run
-
-
-def _show_first_run() -> None:
-    ensure_dirs()
-    if FIRST_RUN_MARKER.exists():
-        return
-    if not ensure_ctk_thread(ctk, _config.get("appearance", "auto")):
-        FIRST_RUN_MARKER.touch()
-        return
-
-    host = _config.get("host", DEFAULT_CONFIG["host"])
-    port = _config.get("port", DEFAULT_CONFIG["port"])
-    secret = _config.get("secret", DEFAULT_CONFIG["secret"])
-
-    def _build(done: threading.Event) -> None:
-        theme = ctk_theme_for_platform()
-        w, h = FIRST_RUN_SIZE
-        root = create_ctk_toplevel(
-            ctk, title="TG WS Proxy", width=w, height=h, theme=theme,
-            after_create=_apply_window_icon,
+        self._settings_window = ProxySettingsWindow(
+            self, cfg, DEFAULT_CONFIG, on_saved=on_saved,
         )
+        self._settings_window.connect("close-request", self._on_settings_closed)
+        self._settings_window.present()
+
+    def _on_settings_closed(self, window) -> bool:
+        self._settings_window = None
+        return False
+
+    def _on_open_logs(self, action=None, param=None) -> None:
+        log.info("Opening log file: %s", LOG_FILE)
+        if LOG_FILE.exists():
+            env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
+            }
+            subprocess.Popen(
+                ["xdg-open", str(LOG_FILE)], env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL, start_new_session=True,
+            )
+        else:
+            show_info("Файл логов ещё не создан.")
+
+    def _on_quit(self, action=None, param=None) -> None:
+        global _exiting
+        if _exiting:
+            return
+        _exiting = True
+        log.info("User requested exit")
+        self.quit()
+
+    def _show_first_run(self) -> None:
+        ensure_dirs()
+        if FIRST_RUN_MARKER.exists():
+            return
 
         def on_done(open_tg: bool) -> None:
             FIRST_RUN_MARKER.touch()
-            root.destroy()
-            done.set()
             if open_tg:
-                _on_open_in_telegram()
+                self._on_open_in_telegram()
 
-        populate_first_run_window(ctk, root, theme, host=host, port=port, secret=secret, on_done=on_done)
-
-    ctk_run_dialog(_build)
-
-
-# tray menu
+        win = FirstRunWindow(
+            self, _config, DEFAULT_CONFIG, on_done=on_done,
+        )
+        win.present()
 
 
-def _build_menu():
-    host = _config.get("host", DEFAULT_CONFIG["host"])
-    port = _config.get("port", DEFAULT_CONFIG["port"])
-    link_host = get_link_host(host)
-    return pystray.Menu(
-        pystray.MenuItem(f"Открыть в Telegram ({link_host}:{port})", _on_open_in_telegram, default=True),
-        pystray.MenuItem("Скопировать ссылку", _on_copy_link),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Перезапустить прокси", _on_restart),
-        pystray.MenuItem("Настройки...", _on_edit_config),
-        pystray.MenuItem("Открыть логи", _on_open_logs),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Выход", _on_exit),
-    )
+def main() -> None:
+    global _config
 
-
-# entry point
-
-
-def run_tray() -> None:
-    global _tray_icon, _config
+    if not acquire_lock():
+        print("Приложение уже запущено.", file=sys.stderr)
+        return
 
     _config = load_config()
     bootstrap(_config)
 
-    if pystray is None or Image is None:
-        log.error("pystray or Pillow not installed; running in console mode")
-        start_proxy(_config, _show_error)
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            stop_proxy()
-        return
-
-    start_proxy(_config, _show_error)
-    maybe_notify_update(_config, lambda: _exiting, _ask_yes_no)
-    _show_first_run()
-    check_ipv6_warning(_show_info)
-
-    _tray_icon = pystray.Icon(APP_NAME, load_icon(), "TG WS Proxy", menu=_build_menu())
-    log.info("Tray icon running")
-    _tray_icon.run()
-
-    stop_proxy()
-    log.info("Tray app exited")
-
-
-def main() -> None:
-    if not acquire_lock():
-        _show_info("Приложение уже запущено.", os.path.basename(sys.argv[0]))
-        return
+    app = TgWsProxyApp()
     try:
-        run_tray()
+        app.run(sys.argv)
     finally:
+        stop_proxy()
         release_lock()
 
 
