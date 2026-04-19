@@ -1,6 +1,6 @@
 > [!TIP]
 >
-> ### [🎉 Поддержать меня](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/Funding.md)
+> ### [🎉 Поддержать меня(СОЗДАТЕЛЮ САМОГО TG WS PROXY, А НЕ МНЕ)](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/Funding.md)
 >
 > **USDT (TRC20)**: `TXPnKs2Ww1RD8JN6nChFUVmi5r2hqrWjuu`  
 > **BTC**: `bc1qr8vd6jelkyyry3m4mq6z5txdx4pl856fu6ss0w`  
