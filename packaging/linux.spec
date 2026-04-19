@@ -11,31 +11,21 @@ block_cipher = None
 gi_hiddenimports = collect_submodules('gi')
 gi_datas = collect_data_files('gi')
 
+# Collect pystray and PIL submodules
+pystray_hiddenimports = collect_submodules('pystray')
+pil_hiddenimports = collect_submodules('PIL')
+
 # Collect GObject typelib files from the system
 typelib_dirs = glob.glob('/usr/lib/*/girepository-1.0')
 typelib_datas = []
 for d in typelib_dirs:
     typelib_datas.append((d, 'gi_typelibs'))
 
-# Explicitly collect Dbusmenu typelib and shared library (may be missed by glob)
-dbusmenu_typelib_extra = []
-dbusmenu_so_extra = []
-for d in typelib_dirs:
-    dbmenu_tl = os.path.join(d, 'Dbusmenu-0.4.typelib')
-    if os.path.exists(dbmenu_tl):
-        dbusmenu_typelib_extra.append((dbmenu_tl, 'gi_typelibs'))
-for lib_dir in glob.glob('/usr/lib/*/'):
-    for so_name in ['libdbusmenu-glib.so.4', 'libdbusmenu-glib.so']:
-        so_path = os.path.join(lib_dir, so_name)
-        if os.path.exists(so_path):
-            dbusmenu_so_extra.append((so_path, '.'))
-            break
-
 a = Analysis(
     [os.path.join(os.path.dirname(SPEC), os.pardir, 'linux.py')],
     pathex=[],
-    binaries=dbusmenu_so_extra,
-    datas=gi_datas + typelib_datas + dbusmenu_typelib_extra,
+    binaries=[],
+    datas=gi_datas + typelib_datas,
     hiddenimports=[
         'gi',
         '_gi',
@@ -45,8 +35,6 @@ a = Analysis(
         'gi.repository.Gdk',
         'gi.repository.Gio',
         'gi.repository.Adw',
-        'gi.repository.AyatanaAppIndicator3',
-        'gi.repository.Dbusmenu',
         'locale',
         'gettext',
         '_locale',
@@ -54,15 +42,13 @@ a = Analysis(
         'cryptography.hazmat.primitives.ciphers.algorithms',
         'cryptography.hazmat.primitives.ciphers.modes',
         'cryptography.hazmat.backends.openssl',
-    ] + gi_hiddenimports,
+    ] + gi_hiddenimports + pystray_hiddenimports + pil_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        'PIL',
         'tkinter',
         'customtkinter',
-        'pystray',
         'rumps',
     ],
     noarchive=False,
