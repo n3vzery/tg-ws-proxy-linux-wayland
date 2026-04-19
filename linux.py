@@ -7,17 +7,22 @@ import subprocess
 import sys
 import threading
 import traceback
+from pathlib import Path
 from typing import Optional
 
 try:
     locale.setlocale(locale.LC_ALL, '')
 except locale.Error:
-    pass
+    os.environ.setdefault('LC_ALL', 'C')
 
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 gi.require_version('AyatanaAppIndicator3', '0.1')
+try:
+    gi.require_version('Dbusmenu', '0.4')
+except ValueError:
+    pass
 from gi.repository import Adw, Gio  # noqa: E402
 
 import pyperclip  # noqa: E402
@@ -58,7 +63,7 @@ class TgWsProxyApp(Adw.Application):
         Adw.Application.do_startup(self)
 
         style_manager = self.get_style_manager()
-        style_manager.set_color_scheme(Adw.ColorScheme.PREFER_LIGHT)
+        style_manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
 
         actions = {
             "open-telegram": self._on_open_in_telegram,
@@ -90,17 +95,153 @@ class TgWsProxyApp(Adw.Application):
             log.warning("AyatanaAppIndicator3 not available; tray icon disabled")
             return
 
+        icon_path = get_icon_path()
+
+        if not icon_path.exists() or icon_path.stat().st_size < 1000:
+            icon_path = self._generate_icon()
+
         self._indicator = AppIndicator.Indicator.new(
             APP_NAME,
             APP_NAME.lower(),
             AppIndicator.IndicatorCategory.APPLICATION_STATUS,
         )
         self._indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
-        icon_path = get_icon_path()
-        if icon_path.exists():
+
+        if icon_path and icon_path.exists():
             self._indicator.set_icon_theme_path(str(icon_path.parent))
-            self._indicator.set_icon_full(str(icon_path.stem), APP_NAME)
-        self._indicator.set_menu(self._build_menu())
+            self._indicator.set_icon_full(icon_path.stem, APP_NAME)
+
+        menu = self._build_dbus_menu()
+        if menu is not None:
+            self._indicator.set_menu(menu)
+        else:
+            log.warning("Dbusmenu not available; tray menu disabled")
+
+    def _generate_icon(self) -> Optional[Path]:
+        """Generate a simple icon.png if the bundled one is missing or too small."""
+        try:
+            import struct
+            import zlib
+
+            icon_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tg-ws-proxy"
+            icon_dir.mkdir(parents=True, exist_ok=True)
+            icon_path = icon_dir / "tg-ws-proxy.png"
+
+            if icon_path.exists():
+                return icon_path
+
+            size = 64
+            pixels = [0] * (size * size * 4)
+
+            bg_r, bg_g, bg_b = 0x2A, 0xAB, 0xEE
+            cx, cy = size / 2, size / 2
+            radius = size / 2 - 2
+
+            for y in range(size):
+                for x in range(size):
+                    idx = (y * size + x) * 4
+                    dx = x - cx
+                    dy = y - cy
+                    dist = (dx * dx + dy * dy) ** 0.5
+                    if dist <= radius:
+                        pixels[idx] = bg_r
+                        pixels[idx + 1] = bg_g
+                        pixels[idx + 2] = bg_b
+                        pixels[idx + 3] = 255
+                    else:
+                        pixels[idx + 3] = 0
+
+            letter_top = 14
+            letter_bottom = 48
+            letter_left = 20
+            letter_right = 44
+            bar_height = 7
+            stem_width = 8
+            stem_left = int(cx) - stem_width // 2
+            stem_right = stem_left + stem_width
+
+            for y in range(size):
+                for x in range(size):
+                    idx = (y * size + x) * 4
+                    is_t = False
+                    if letter_top <= y < letter_top + bar_height and letter_left <= x < letter_right:
+                        is_t = True
+                    if letter_top + bar_height <= y < letter_bottom and stem_left <= x < stem_right:
+                        is_t = True
+                    if is_t and pixels[idx + 3] > 0:
+                        pixels[idx] = 255
+                        pixels[idx + 1] = 255
+                        pixels[idx + 2] = 255
+                        pixels[idx + 3] = 255
+
+            def _png_chunk(chunk_type, data):
+                c = chunk_type + data
+                crc = struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+                return struct.pack('>I', len(data)) + c + crc
+
+            sig = b'\x89PNG\r\n\x1a\n'
+            ihdr_data = struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)
+            ihdr = _png_chunk(b'IHDR', ihdr_data)
+
+            raw_rows = b''
+            for y in range(size):
+                raw_rows += b'\x00'
+                for x in range(size):
+                    idx = (y * size + x) * 4
+                    raw_rows += bytes(pixels[idx:idx + 4])
+
+            idat = _png_chunk(b'IDAT', zlib.compress(raw_rows, 9))
+            iend = _png_chunk(b'IEND', b'')
+            png_data = sig + ihdr + idat + iend
+
+            icon_path.write_bytes(png_data)
+            log.info("Generated fallback icon at %s (%d bytes)", icon_path, len(png_data))
+            return icon_path
+        except Exception as exc:
+            log.warning("Failed to generate icon: %s", exc)
+            return None
+
+    def _build_dbus_menu(self):
+        """Build a Dbusmenu.Menuitem tree for AppIndicator."""
+        try:
+            from gi.repository import Dbusmenu
+        except ImportError:
+            log.warning("Dbusmenu not available; falling back to Gio.Menu")
+            return None
+
+        root = Dbusmenu.Menuitem()
+
+        host = _config.get("host", DEFAULT_CONFIG["host"])
+        port = _config.get("port", DEFAULT_CONFIG["port"])
+        link_host = get_link_host(host)
+
+        items = [
+            (f"Открыть в Telegram ({link_host}:{port})", "app.open-telegram"),
+            ("Скопировать ссылку", "app.copy-link"),
+            (None, None),
+            ("Перезапустить прокси", "app.restart"),
+            ("Настройки...", "app.settings"),
+            ("Открыть логи", "app.open-logs"),
+            (None, None),
+            ("Выход", "app.quit"),
+        ]
+
+        for label, action_name in items:
+            if label is None:
+                item = Dbusmenu.Menuitem()
+                item.property_set(Dbusmenu.MENUITEM_PROP_TYPE, "separator")
+            else:
+                item = Dbusmenu.Menuitem()
+                item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, label)
+                item.connect("item-activated", lambda mi, a=action_name: self._activate_action(a))
+            root.child_append(item)
+
+        return root
+
+    def _activate_action(self, action_name: str) -> None:
+        action = self.lookup_action(action_name)
+        if action:
+            action.activate(None)
 
     def _build_menu(self) -> Gio.Menu:
         menu = Gio.Menu()
@@ -127,7 +268,9 @@ class TgWsProxyApp(Adw.Application):
 
     def _refresh_menu(self) -> None:
         if self._indicator:
-            self._indicator.set_menu(self._build_menu())
+            menu = self._build_dbus_menu()
+            if menu is not None:
+                self._indicator.set_menu(menu)
 
     def _on_open_in_telegram(self, action=None, param=None) -> None:
         url = tg_proxy_url(_config)
