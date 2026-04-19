@@ -132,10 +132,11 @@ jobs:
 
       - name: Create GitHub Release
         run: |
-          gh release create "${{ github.event.inputs.version }}" dist/* \
+          gh release create "${{ github.event.inputs.version }}" \
             --title "TG WS Proxy ${{ github.event.inputs.version }}" \
             --notes "##
 
-          ### [❤️ Поддержать развитие проекта](https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md)"
+          ### [❤️ Поддержать развитие проекта](https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md)" || echo "Release already exists"
+          gh release upload "${{ github.event.inputs.version }}" dist/* --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
