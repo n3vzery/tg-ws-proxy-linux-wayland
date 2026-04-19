@@ -38,6 +38,8 @@ dependencies = [
     "pyperclip>=1.9",
     "psutil>=7.0",
     "cryptography>=43.0",
+    "pystray>=0.19.5",
+    "Pillow>=10.0.0",
 ]
 
 [project.scripts]
