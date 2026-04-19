@@ -183,6 +183,7 @@ class TrayProcess(multiprocessing.Process):
 def get_app_class():
     import gi
 
+    gi.require_version("Gdk", "4.0")
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, Gio, GLib
@@ -346,7 +347,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying %s", url)
             try:
-                self.get_display().get_clipboard().set(url)
+                self.get_display().get_clipboard().set_text(url)
                 show_info(
                     f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
                 )
@@ -358,7 +359,7 @@ def get_app_class():
             url = tg_proxy_url(_config)
             log.info("Copying link: %s", url)
             try:
-                self.get_display().get_clipboard().set(url)
+                self.get_display().get_clipboard().set_text(url)
             except Exception as exc:
                 log.error("Clipboard copy failed: %s", exc)
                 show_error(f"Не удалось скопировать ссылку:\n{exc}")
