@@ -17,11 +17,25 @@ typelib_datas = []
 for d in typelib_dirs:
     typelib_datas.append((d, 'gi_typelibs'))
 
+# Explicitly collect Dbusmenu typelib and shared library (may be missed by glob)
+dbusmenu_typelib_extra = []
+dbusmenu_so_extra = []
+for d in typelib_dirs:
+    dbmenu_tl = os.path.join(d, 'Dbusmenu-0.4.typelib')
+    if os.path.exists(dbmenu_tl):
+        dbusmenu_typelib_extra.append(('gi_typelibs', dbmenu_tl, 'DATA'))
+for lib_dir in glob.glob('/usr/lib/*/'):
+    for so_name in ['libdbusmenu-glib.so.4', 'libdbusmenu-glib.so']:
+        so_path = os.path.join(lib_dir, so_name)
+        if os.path.exists(so_path):
+            dbusmenu_so_extra.append(('', so_path, 'BINARY'))
+            break
+
 a = Analysis(
     [os.path.join(os.path.dirname(SPEC), os.pardir, 'linux.py')],
     pathex=[],
-    binaries=[],
-    datas=gi_datas + typelib_datas,
+    binaries=dbusmenu_so_extra,
+    datas=gi_datas + typelib_datas + dbusmenu_typelib_extra,
     hiddenimports=[
         'gi',
         '_gi',
