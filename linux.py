@@ -18,12 +18,10 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-gi.require_version("AyatanaAppIndicator3", "0.1")
-try:
-    gi.require_version("Dbusmenu", "0.4")
-except ValueError:
-    pass
 from gi.repository import Adw, Gio, GLib  # noqa: E402
+
+import pystray  # noqa: E402
+from PIL import Image  # noqa: E402
 
 import pyperclip  # noqa: E402
 
@@ -69,7 +67,7 @@ class TgWsProxyApp(Adw.Application):
             flags=Gio.ApplicationFlags.FLAGS_NONE,
         )
         self._settings_window: Optional[ProxySettingsWindow] = None
-        self._indicator = None
+        self._tray_icon = None
 
     def do_startup(self) -> None:
         GLib.log_set_handler(
@@ -109,7 +107,7 @@ class TgWsProxyApp(Adw.Application):
         log.info("Check first run: %s", is_first_run)
         self._show_first_run()
 
-        if self._indicator is None:
+        if self._tray_icon is None:
             log.warning("System tray indicator could not be initialized")
             if not is_first_run:
                 log.info(
@@ -121,13 +119,6 @@ class TgWsProxyApp(Adw.Application):
 
     def _setup_indicator(self) -> None:
         log.info("Starting tray indicator setup")
-        try:
-            from gi.repository import AyatanaAppIndicator3 as AppIndicator
-
-            log.info("AyatanaAppIndicator3 imported successfully")
-        except ImportError as e:
-            log.warning("AyatanaAppIndicator3 not available: %s; tray icon disabled", e)
-            return
 
         icon_path = get_icon_path()
         log.info(
@@ -140,56 +131,60 @@ class TgWsProxyApp(Adw.Application):
             icon_path = self._generate_icon()
             log.info("Generated fallback icon: %s", icon_path)
 
-        self._indicator = AppIndicator.Indicator.new(
-            APP_NAME,
-            APP_NAME.lower(),
-            AppIndicator.IndicatorCategory.APPLICATION_STATUS,
-        )
-        self._indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
-        log.info("AppIndicator created, status set to ACTIVE")
-
-        if icon_path and icon_path.exists():
-            log.info(
-                "Setting icon: path=%s, parent=%s, stem=%s",
-                icon_path,
-                icon_path.parent,
-                icon_path.stem,
-            )
-            try:
-                self._indicator.set_icon_full(str(icon_path), APP_NAME)
-                log.info("Icon set with absolute path approach")
-            except Exception as e:
-                log.warning(
-                    "Absolute path icon failed (%s), trying theme path approach", e
-                )
-                try:
-                    self._indicator.set_icon_theme_path(str(icon_path.parent))
-                    self._indicator.set_icon_full(icon_path.stem, APP_NAME)
-                    log.info("Icon set with theme path approach")
-                except Exception as e2:
-                    log.error("Failed to set icon: %s", e2)
-        else:
-            log.warning("No icon file available for AppIndicator")
+        if not icon_path or not icon_path.exists():
+            log.error("No icon file available for pystray")
+            return
 
         try:
-            menu = self._build_dbus_menu()
-            if menu is not None:
-                self._indicator.set_menu(menu)
-                log.info("AppIndicator Dbusmenu set successfully")
-            else:
-                # Fallback: try Gio.Menu (works on some systems)
-                try:
-                    gio_menu = self._build_menu()
-                    self._indicator.set_menu(gio_menu)
-                    log.info("Using Gio.Menu fallback for AppIndicator")
-                except Exception as e:
-                    log.error("Failed to set any menu for AppIndicator: %s", e)
-        except Exception as e:
-            log.error("Failed to set AppIndicator menu: %s", e)
+            image = Image.open(icon_path)
+            menu = self._build_pystray_menu()
+            self._tray_icon = pystray.Icon(APP_NAME, image, APP_NAME, menu)
 
-        log.info(
-            "AppIndicator setup complete, status: %s", self._indicator.get_status()
+            # Run in a separate thread because run() is blocking
+            threading.Thread(target=self._tray_icon.run, daemon=True).start()
+            log.info("pystray icon started")
+        except Exception as e:
+            log.error("Failed to setup pystray icon: %s", e)
+
+    def _build_pystray_menu(self) -> pystray.Menu:
+        host = _config.get("host", DEFAULT_CONFIG["host"])
+        port = _config.get("port", DEFAULT_CONFIG["port"])
+        link_host = get_link_host(host)
+
+        return pystray.Menu(
+            pystray.MenuItem(
+                f"Открыть в Telegram ({link_host}:{port})",
+                lambda: GLib.idle_add(self._activate_action, "open-telegram"),
+            ),
+            pystray.MenuItem(
+                "Скопировать ссылку",
+                lambda: GLib.idle_add(self._activate_action, "copy-link"),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Перезапустить прокси",
+                lambda: GLib.idle_add(self._activate_action, "restart"),
+            ),
+            pystray.MenuItem(
+                "Настройки...",
+                lambda: GLib.idle_add(self._activate_action, "settings"),
+            ),
+            pystray.MenuItem(
+                "Открыть логи",
+                lambda: GLib.idle_add(self._activate_action, "open-logs"),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Выход", lambda: GLib.idle_add(self._on_quit)),
         )
+
+    def _activate_action(self, action_name: str) -> None:
+        action = self.lookup_action(action_name)
+        if action:
+            action.activate(None)
+
+    def _refresh_menu(self) -> None:
+        if self._tray_icon:
+            self._tray_icon.menu = self._build_pystray_menu()
 
     def _generate_icon(self) -> Optional[Path]:
         """Generate a simple icon.png if the bundled one is missing or too small."""
@@ -283,87 +278,6 @@ class TgWsProxyApp(Adw.Application):
             log.warning("Failed to generate icon: %s", exc)
             return None
 
-    def _build_dbus_menu(self):
-        """Build a Dbusmenu.Menuitem tree for AppIndicator."""
-        try:
-            from gi.repository import Dbusmenu
-
-            log.info("Dbusmenu imported successfully")
-        except ImportError as e:
-            log.warning("Dbusmenu not available: %s; falling back to Gio.Menu", e)
-            return None
-
-        root = Dbusmenu.Menuitem()
-
-        host = _config.get("host", DEFAULT_CONFIG["host"])
-        port = _config.get("port", DEFAULT_CONFIG["port"])
-        link_host = get_link_host(host)
-
-        items = [
-            (f"Открыть в Telegram ({link_host}:{port})", "app.open-telegram"),
-            ("Скопировать ссылку", "app.copy-link"),
-            (None, None),
-            ("Перезапустить прокси", "app.restart"),
-            ("Настройки...", "app.settings"),
-            ("Открыть логи", "app.open-logs"),
-            (None, None),
-            ("Выход", "app.quit"),
-        ]
-
-        for label, action_name in items:
-            if label is None:
-                item = Dbusmenu.Menuitem()
-                item.property_set(Dbusmenu.MENUITEM_PROP_TYPE, "separator")
-            else:
-                item = Dbusmenu.Menuitem()
-                item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, label)
-                item.connect(
-                    "item-activated", lambda mi, a=action_name: self._activate_action(a)
-                )
-            root.child_append(item)
-
-        return root
-
-    def _activate_action(self, action_name: str) -> None:
-        action = self.lookup_action(action_name)
-        if action:
-            action.activate(None)
-
-    def _build_menu(self) -> Gio.Menu:
-        menu = Gio.Menu()
-        host = _config.get("host", DEFAULT_CONFIG["host"])
-        port = _config.get("port", DEFAULT_CONFIG["port"])
-        link_host = get_link_host(host)
-
-        section1 = Gio.Menu()
-        section1.append(f"Открыть в Telegram ({link_host}:{port})", "app.open-telegram")
-        section1.append("Скопировать ссылку", "app.copy-link")
-        menu.append_section(None, section1)
-
-        section2 = Gio.Menu()
-        section2.append("Перезапустить прокси", "app.restart")
-        section2.append("Настройки...", "app.settings")
-        section2.append("Открыть логи", "app.open-logs")
-        menu.append_section(None, section2)
-
-        section3 = Gio.Menu()
-        section3.append("Выход", "app.quit")
-        menu.append_section(None, section3)
-
-        return menu
-
-    def _refresh_menu(self) -> None:
-        if self._indicator:
-            menu = self._build_dbus_menu()
-            if menu is not None:
-                self._indicator.set_menu(menu)
-            else:
-                try:
-                    gio_menu = self._build_menu()
-                    self._indicator.set_menu(gio_menu)
-                except Exception as e:
-                    log.error("Failed to refresh menu: %s", e)
-
     def _on_open_in_telegram(self, action=None, param=None) -> None:
         url = tg_proxy_url(_config)
         log.info("Copying %s", url)
@@ -440,6 +354,8 @@ class TgWsProxyApp(Adw.Application):
             return
         _exiting = True
         log.info("User requested exit")
+        if self._tray_icon:
+            self._tray_icon.stop()
         self.quit()
 
     def _show_first_run(self) -> None:
