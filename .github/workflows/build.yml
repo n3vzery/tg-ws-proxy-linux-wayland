@@ -37,13 +37,6 @@ jobs:
             libadwaita-1-dev \
             gobject-introspection
 
-      - name: Convert icon.ico to icon.png
-        run: |
-          python3 -c "
-          from PIL import Image
-          Image.open('icon.ico').save('icon.png', 'PNG')
-          "
-
       - name: Create venv with system site-packages
         run: python3 -m venv --system-site-packages .venv
 
