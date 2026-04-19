@@ -125,17 +125,11 @@ jobs:
           merge-multiple: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.version }}
-          name: "TG WS Proxy ${{ github.event.inputs.version }}"
-          body: |
-            ## 
-            ### [❤️ Поддержать развитие проекта](https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md)
-          files: |
-            dist/TgWsProxy_linux_amd64
-            dist/TgWsProxy_linux_amd64.deb
-          draft: false
-          prerelease: false
+        run: |
+          gh release create "${{ github.event.inputs.version }}" dist/* \
+            --title "TG WS Proxy ${{ github.event.inputs.version }}" \
+            --notes "##
+
+          ### [❤️ Поддержать развитие проекта](https://github.com/Flowseal/tg-ws-proxy/blob/main/docs/Funding.md)"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
