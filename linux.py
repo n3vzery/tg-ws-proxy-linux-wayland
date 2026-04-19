@@ -23,7 +23,7 @@ try:
     gi.require_version('Dbusmenu', '0.4')
 except ValueError:
     pass
-from gi.repository import Adw, Gio  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 import pyperclip  # noqa: E402
 
@@ -60,10 +60,12 @@ class TgWsProxyApp(Adw.Application):
         self._indicator = None
 
     def do_startup(self) -> None:
+        GLib.log_set_handler("Adwaita", GLib.LogLevelFlags.LEVEL_WARNING | GLib.LogLevelFlags.LEVEL_CRITICAL, lambda *args: None)
+
         Adw.Application.do_startup(self)
 
         style_manager = self.get_style_manager()
-        style_manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
+        style_manager.set_color_scheme(Adw.ColorScheme.PREFER_LIGHT)
 
         actions = {
             "open-telegram": self._on_open_in_telegram,
@@ -91,14 +93,17 @@ class TgWsProxyApp(Adw.Application):
     def _setup_indicator(self) -> None:
         try:
             from gi.repository import AyatanaAppIndicator3 as AppIndicator
-        except ImportError:
-            log.warning("AyatanaAppIndicator3 not available; tray icon disabled")
+            log.info("AyatanaAppIndicator3 imported successfully")
+        except ImportError as e:
+            log.warning("AyatanaAppIndicator3 not available: %s; tray icon disabled", e)
             return
 
         icon_path = get_icon_path()
+        log.info("Icon path from get_icon_path(): %s (exists=%s)", icon_path, icon_path.exists())
 
         if not icon_path.exists() or icon_path.stat().st_size < 1000:
             icon_path = self._generate_icon()
+            log.info("Generated fallback icon: %s", icon_path)
 
         self._indicator = AppIndicator.Indicator.new(
             APP_NAME,
@@ -106,16 +111,41 @@ class TgWsProxyApp(Adw.Application):
             AppIndicator.IndicatorCategory.APPLICATION_STATUS,
         )
         self._indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        log.info("AppIndicator created, status set to ACTIVE")
 
         if icon_path and icon_path.exists():
-            self._indicator.set_icon_theme_path(str(icon_path.parent))
-            self._indicator.set_icon_full(icon_path.stem, APP_NAME)
-
-        menu = self._build_dbus_menu()
-        if menu is not None:
-            self._indicator.set_menu(menu)
+            log.info("Setting icon: path=%s, parent=%s, stem=%s", icon_path, icon_path.parent, icon_path.stem)
+            try:
+                self._indicator.set_icon_full(str(icon_path), APP_NAME)
+                log.info("Icon set with absolute path approach")
+            except Exception as e:
+                log.warning("Absolute path icon failed (%s), trying theme path approach", e)
+                try:
+                    self._indicator.set_icon_theme_path(str(icon_path.parent))
+                    self._indicator.set_icon_full(icon_path.stem, APP_NAME)
+                    log.info("Icon set with theme path approach")
+                except Exception as e2:
+                    log.error("Failed to set icon: %s", e2)
         else:
-            log.warning("Dbusmenu not available; tray menu disabled")
+            log.warning("No icon file available for AppIndicator")
+
+        try:
+            menu = self._build_dbus_menu()
+            if menu is not None:
+                self._indicator.set_menu(menu)
+                log.info("AppIndicator Dbusmenu set successfully")
+            else:
+                # Fallback: try Gio.Menu (works on some systems)
+                try:
+                    gio_menu = self._build_menu()
+                    self._indicator.set_menu(gio_menu)
+                    log.info("Using Gio.Menu fallback for AppIndicator")
+                except Exception as e:
+                    log.error("Failed to set any menu for AppIndicator: %s", e)
+        except Exception as e:
+            log.error("Failed to set AppIndicator menu: %s", e)
+
+        log.info("AppIndicator setup complete, status: %s", self._indicator.get_status())
 
     def _generate_icon(self) -> Optional[Path]:
         """Generate a simple icon.png if the bundled one is missing or too small."""
@@ -205,8 +235,9 @@ class TgWsProxyApp(Adw.Application):
         """Build a Dbusmenu.Menuitem tree for AppIndicator."""
         try:
             from gi.repository import Dbusmenu
-        except ImportError:
-            log.warning("Dbusmenu not available; falling back to Gio.Menu")
+            log.info("Dbusmenu imported successfully")
+        except ImportError as e:
+            log.warning("Dbusmenu not available: %s; falling back to Gio.Menu", e)
             return None
 
         root = Dbusmenu.Menuitem()
@@ -271,6 +302,12 @@ class TgWsProxyApp(Adw.Application):
             menu = self._build_dbus_menu()
             if menu is not None:
                 self._indicator.set_menu(menu)
+            else:
+                try:
+                    gio_menu = self._build_menu()
+                    self._indicator.set_menu(gio_menu)
+                except Exception as e:
+                    log.error("Failed to refresh menu: %s", e)
 
     def _on_open_in_telegram(self, action=None, param=None) -> None:
         url = tg_proxy_url(_config)
