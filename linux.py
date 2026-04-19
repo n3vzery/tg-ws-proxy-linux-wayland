@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import locale
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -14,20 +15,8 @@ try:
 except locale.Error:
     os.environ.setdefault("LC_ALL", "C")
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib  # noqa: E402
-
-import pystray  # noqa: E402
-from PIL import Image  # noqa: E402
-
-import pyperclip  # noqa: E402
-
-from proxy import get_link_host  # noqa: E402
-
-from utils.tray_common import (  # noqa: E402
+from proxy import get_link_host
+from utils.tray_common import (
     APP_NAME,
     DEFAULT_CONFIG,
     FIRST_RUN_MARKER,
@@ -46,335 +35,404 @@ from utils.tray_common import (  # noqa: E402
     stop_proxy,
     tg_proxy_url,
 )
-from ui.gtk_tray_ui import (  # noqa: E402
-    FirstRunWindow,
-    ProxySettingsWindow,
-    ask_yes_no_from_thread,
-    show_error,
-    show_error_from_thread,
-    show_info,
-    show_info_from_thread,
-)
 
 _config: dict = {}
 _exiting = False
 
 
-class TgWsProxyApp(Adw.Application):
-    def __init__(self):
-        super().__init__(
-            application_id="com.tgwsproxy.app",
-            flags=Gio.ApplicationFlags.FLAGS_NONE,
-        )
-        self._settings_window: Optional[ProxySettingsWindow] = None
-        self._tray_icon = None
+# --- Tray Process Logic ---
 
-    def do_startup(self) -> None:
-        GLib.log_set_handler(
-            "Adwaita",
-            GLib.LogLevelFlags.LEVEL_WARNING | GLib.LogLevelFlags.LEVEL_CRITICAL,
-            lambda *args: None,
-        )
 
-        Adw.Application.do_startup(self)
+def tray_process_main(app_id: str, config: dict, queue: multiprocessing.Queue):
+    """Entry point for the separate tray process."""
+    import signal
+    from PIL import Image
+    import pystray
+    from gi.repository import Gio, GLib
 
-        style_manager = self.get_style_manager()
-        style_manager.set_color_scheme(Adw.ColorScheme.PREFER_LIGHT)
-
-        actions = {
-            "open-telegram": self._on_open_in_telegram,
-            "copy-link": self._on_copy_link,
-            "restart": self._on_restart,
-            "settings": self._on_edit_config,
-            "open-logs": self._on_open_logs,
-            "quit": self._on_quit,
-        }
-        for name, callback in actions.items():
-            action = Gio.SimpleAction.new(name, None)
-            action.connect("activate", callback)
-            self.add_action(action)
-
-    def do_activate(self) -> None:
-        Adw.Application.do_activate(self)
-        self.hold()
-
-        log.info("Activating application")
-        start_proxy(_config, show_error_from_thread)
-        maybe_notify_update(_config, lambda: _exiting, ask_yes_no_from_thread)
-        self._setup_indicator()
-
-        is_first_run = not FIRST_RUN_MARKER.exists()
-        log.info("Check first run: %s", is_first_run)
-        self._show_first_run()
-
-        if self._tray_icon is None:
-            log.warning("System tray indicator could not be initialized")
-            if not is_first_run:
-                log.info(
-                    "Not first run and no tray, showing settings window as fallback"
-                )
-                self._on_edit_config()
-
-        check_ipv6_warning(show_info_from_thread)
-
-    def _setup_indicator(self) -> None:
-        log.info("Starting tray indicator setup")
-
+    def get_icon():
+        # Check bundled icon
         icon_path = get_icon_path()
-        log.info(
-            "Icon path from get_icon_path(): %s (exists=%s)",
-            icon_path,
-            icon_path.exists(),
-        )
-
         if not icon_path.exists() or icon_path.stat().st_size < 1000:
-            icon_path = self._generate_icon()
-            log.info("Generated fallback icon: %s", icon_path)
+            # Check generated fallback icon
+            icon_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tg-ws-proxy"
+            icon_path = icon_dir / "tg-ws-proxy.png"
 
-        if not icon_path or not icon_path.exists():
-            log.error("No icon file available for pystray")
-            return
+        if icon_path.exists():
+            try:
+                return Image.open(icon_path)
+            except Exception:
+                pass
 
+        # Ultimate fallback: solid blue square
+        return Image.new("RGB", (64, 64), color=(42, 171, 238))
+
+    # Communication with the main GTK4 process via DBus
+    bus_path = "/" + app_id.replace(".", "/")
+    proxy = Gio.DBusProxy.new_for_bus_sync(
+        Gio.BusType.SESSION,
+        Gio.DBusProxyFlags.NONE,
+        None,
+        app_id,
+        bus_path,
+        "org.gtk.Actions",
+        None,
+    )
+
+    def activate_action(action_name: str):
         try:
-            image = Image.open(icon_path)
-            menu = self._build_pystray_menu()
-            self._tray_icon = pystray.Icon(APP_NAME, image, APP_NAME, menu)
-
-            # Run in a separate thread because run() is blocking
-            threading.Thread(target=self._tray_icon.run, daemon=True).start()
-            log.info("pystray icon started")
+            # signature: (sava{sv})
+            proxy.call_sync(
+                "Activate",
+                GLib.Variant("(sava{sv})", (action_name, [], {})),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
         except Exception as e:
-            log.error("Failed to setup pystray icon: %s", e)
+            print(f"Tray: Failed to activate action {action_name}: {e}")
 
-    def _build_pystray_menu(self) -> pystray.Menu:
-        host = _config.get("host", DEFAULT_CONFIG["host"])
-        port = _config.get("port", DEFAULT_CONFIG["port"])
+    def build_menu(cfg: dict):
+        host = cfg.get("host", DEFAULT_CONFIG["host"])
+        port = cfg.get("port", DEFAULT_CONFIG["port"])
         link_host = get_link_host(host)
 
         return pystray.Menu(
             pystray.MenuItem(
                 f"Открыть в Telegram ({link_host}:{port})",
-                lambda: GLib.idle_add(self._activate_action, "open-telegram"),
+                lambda: activate_action("open-telegram"),
             ),
             pystray.MenuItem(
                 "Скопировать ссылку",
-                lambda: GLib.idle_add(self._activate_action, "copy-link"),
+                lambda: activate_action("copy-link"),
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 "Перезапустить прокси",
-                lambda: GLib.idle_add(self._activate_action, "restart"),
+                lambda: activate_action("restart"),
             ),
             pystray.MenuItem(
                 "Настройки...",
-                lambda: GLib.idle_add(self._activate_action, "settings"),
+                lambda: activate_action("settings"),
             ),
             pystray.MenuItem(
                 "Открыть логи",
-                lambda: GLib.idle_add(self._activate_action, "open-logs"),
+                lambda: activate_action("open-logs"),
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Выход", lambda: GLib.idle_add(self._on_quit)),
+            pystray.MenuItem(
+                "Выход",
+                lambda: activate_action("quit"),
+            ),
         )
 
-    def _activate_action(self, action_name: str) -> None:
-        action = self.lookup_action(action_name)
-        if action:
-            action.activate(None)
+    icon = pystray.Icon(APP_NAME, get_icon(), APP_NAME, menu=build_menu(config))
 
-    def _refresh_menu(self) -> None:
-        if self._tray_icon:
-            self._tray_icon.menu = self._build_pystray_menu()
+    def listen_queue():
+        while True:
+            try:
+                item = queue.get()
+                if item is None:
+                    icon.stop()
+                    break
+                icon.menu = build_menu(item)
+            except Exception:
+                break
 
-    def _generate_icon(self) -> Optional[Path]:
-        """Generate a simple icon.png if the bundled one is missing or too small."""
+    threading.Thread(target=listen_queue, daemon=True).start()
+
+    def on_sigterm(*args):
+        icon.stop()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, on_sigterm)
+
+    try:
+        icon.run()
+    except Exception as e:
+        print(f"Tray process error: {e}")
+
+
+class TrayProcess(multiprocessing.Process):
+    def __init__(self, app_id: str, config: dict):
+        super().__init__(name="TrayProcess", daemon=True)
+        self.app_id = app_id
+        self.config = config
+        self.queue = multiprocessing.Queue()
+
+    def update_config(self, config: dict):
         try:
-            import struct
-            import zlib
+            self.queue.put(config)
+        except Exception:
+            pass
 
-            icon_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tg-ws-proxy"
-            icon_dir.mkdir(parents=True, exist_ok=True)
-            icon_path = icon_dir / "tg-ws-proxy.png"
+    def stop(self):
+        try:
+            self.queue.put(None)
+        except Exception:
+            pass
+        self.terminate()
 
-            if icon_path.exists():
-                return icon_path
+    def run(self):
+        tray_process_main(self.app_id, self.config, self.queue)
 
-            size = 64
-            pixels = [0] * (size * size * 4)
 
-            bg_r, bg_g, bg_b = 0x2A, 0xAB, 0xEE
-            cx, cy = size / 2, size / 2
-            radius = size / 2 - 2
+# --- Application logic (GTK4/Adwaita) ---
 
-            for y in range(size):
-                for x in range(size):
-                    idx = (y * size + x) * 4
-                    dx = x - cx
-                    dy = y - cy
-                    dist = (dx * dx + dy * dy) ** 0.5
-                    if dist <= radius:
-                        pixels[idx] = bg_r
-                        pixels[idx + 1] = bg_g
-                        pixels[idx + 2] = bg_b
-                        pixels[idx + 3] = 255
-                    else:
-                        pixels[idx + 3] = 0
 
-            letter_top = 14
-            letter_bottom = 48
-            letter_left = 20
-            letter_right = 44
-            bar_height = 7
-            stem_width = 8
-            stem_left = int(cx) - stem_width // 2
-            stem_right = stem_left + stem_width
+def get_app_class():
+    import gi
 
-            for y in range(size):
-                for x in range(size):
-                    idx = (y * size + x) * 4
-                    is_t = False
-                    if (
-                        letter_top <= y < letter_top + bar_height
-                        and letter_left <= x < letter_right
-                    ):
-                        is_t = True
-                    if (
-                        letter_top + bar_height <= y < letter_bottom
-                        and stem_left <= x < stem_right
-                    ):
-                        is_t = True
-                    if is_t and pixels[idx + 3] > 0:
-                        pixels[idx] = 255
-                        pixels[idx + 1] = 255
-                        pixels[idx + 2] = 255
-                        pixels[idx + 3] = 255
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gio, GLib
+    import pyperclip
+    from ui.gtk_tray_ui import (
+        FirstRunWindow,
+        ProxySettingsWindow,
+        ask_yes_no_from_thread,
+        show_error,
+        show_error_from_thread,
+        show_info,
+        show_info_from_thread,
+    )
 
-            def _png_chunk(chunk_type, data):
-                c = chunk_type + data
-                crc = struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
-                return struct.pack(">I", len(data)) + c + crc
-
-            sig = b"\x89PNG\r\n\x1a\n"
-            ihdr_data = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-            ihdr = _png_chunk(b"IHDR", ihdr_data)
-
-            raw_rows = b""
-            for y in range(size):
-                raw_rows += b"\x00"
-                for x in range(size):
-                    idx = (y * size + x) * 4
-                    raw_rows += bytes(pixels[idx : idx + 4])
-
-            idat = _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
-            iend = _png_chunk(b"IEND", b"")
-            png_data = sig + ihdr + idat + iend
-
-            icon_path.write_bytes(png_data)
-            log.info(
-                "Generated fallback icon at %s (%d bytes)", icon_path, len(png_data)
+    class TgWsProxyApp(Adw.Application):
+        def __init__(self, tray_proc: Optional[TrayProcess] = None):
+            super().__init__(
+                application_id="com.tgwsproxy.app",
+                flags=Gio.ApplicationFlags.FLAGS_NONE,
             )
-            return icon_path
-        except Exception as exc:
-            log.warning("Failed to generate icon: %s", exc)
-            return None
+            self._settings_window: Optional[ProxySettingsWindow] = None
+            self._tray_proc = tray_proc
 
-    def _on_open_in_telegram(self, action=None, param=None) -> None:
-        url = tg_proxy_url(_config)
-        log.info("Copying %s", url)
-        try:
-            pyperclip.copy(url)
-            show_info(
-                f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
+        def do_startup(self) -> None:
+            GLib.log_set_handler(
+                "Adwaita",
+                GLib.LogLevelFlags.LEVEL_WARNING | GLib.LogLevelFlags.LEVEL_CRITICAL,
+                lambda *args: None,
             )
-        except Exception as exc:
-            log.error("Clipboard copy failed: %s", exc)
-            show_error(f"Не удалось скопировать ссылку:\n{exc}")
+            Adw.Application.do_startup(self)
 
-    def _on_copy_link(self, action=None, param=None) -> None:
-        url = tg_proxy_url(_config)
-        log.info("Copying link: %s", url)
-        try:
-            pyperclip.copy(url)
-        except Exception as exc:
-            log.error("Clipboard copy failed: %s", exc)
-            show_error(f"Не удалось скопировать ссылку:\n{exc}")
+            style_manager = self.get_style_manager()
+            style_manager.set_color_scheme(Adw.ColorScheme.PREFER_LIGHT)
 
-    def _on_restart(self, action=None, param=None) -> None:
-        threading.Thread(
-            target=lambda: restart_proxy(_config, show_error_from_thread), daemon=True
-        ).start()
-
-    def _on_edit_config(self, action=None, param=None) -> None:
-        if self._settings_window is not None:
-            self._settings_window.present()
-            return
-
-        cfg = dict(_config)
-
-        def on_saved(merged: dict) -> None:
-            _config.update(merged)
-            log.info("Config saved: %s", merged)
-            self._refresh_menu()
-
-        self._settings_window = ProxySettingsWindow(
-            self,
-            cfg,
-            DEFAULT_CONFIG,
-            on_saved=on_saved,
-        )
-        self._settings_window.connect("close-request", self._on_settings_closed)
-        self._settings_window.present()
-
-    def _on_settings_closed(self, window) -> bool:
-        self._settings_window = None
-        return False
-
-    def _on_open_logs(self, action=None, param=None) -> None:
-        log.info("Opening log file: %s", LOG_FILE)
-        if LOG_FILE.exists():
-            env = {
-                k: v
-                for k, v in os.environ.items()
-                if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
+            actions = {
+                "open-telegram": self._on_open_in_telegram,
+                "copy-link": self._on_copy_link,
+                "restart": self._on_restart,
+                "settings": self._on_edit_config,
+                "open-logs": self._on_open_logs,
+                "quit": self._on_quit,
             }
-            subprocess.Popen(
-                ["xdg-open", str(LOG_FILE)],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
+            for name, callback in actions.items():
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", callback)
+                self.add_action(action)
+
+        def do_activate(self) -> None:
+            Adw.Application.do_activate(self)
+            self.hold()
+
+            log.info("Activating application")
+            start_proxy(_config, show_error_from_thread)
+            maybe_notify_update(_config, lambda: _exiting, ask_yes_no_from_thread)
+
+            self._ensure_icon_exists()
+            if self._tray_proc:
+                log.info("Starting tray process")
+                self._tray_proc.start()
+
+            is_first_run = not FIRST_RUN_MARKER.exists()
+            log.info("Check first run: %s", is_first_run)
+            self._show_first_run()
+
+            if not self._tray_proc and not is_first_run:
+                log.info("No tray, showing settings window as fallback")
+                self._on_edit_config()
+
+            check_ipv6_warning(show_info_from_thread)
+
+        def _ensure_icon_exists(self) -> None:
+            icon_path = get_icon_path()
+            if not icon_path.exists() or icon_path.stat().st_size < 1000:
+                self._generate_icon()
+
+        def _generate_icon(self) -> Optional[Path]:
+            """Generate a simple icon.png if the bundled one is missing or too small."""
+            try:
+                import struct
+                import zlib
+
+                icon_dir = (
+                    Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tg-ws-proxy"
+                )
+                icon_dir.mkdir(parents=True, exist_ok=True)
+                icon_path = icon_dir / "tg-ws-proxy.png"
+
+                if icon_path.exists():
+                    return icon_path
+
+                size = 64
+                pixels = [0] * (size * size * 4)
+
+                bg_r, bg_g, bg_b = 0x2A, 0xAB, 0xEE
+                cx, cy = size / 2, size / 2
+                radius = size / 2 - 2
+
+                for y in range(size):
+                    for x in range(size):
+                        idx = (y * size + x) * 4
+                        dx = x - cx
+                        dy = y - cy
+                        dist = (dx * dx + dy * dy) ** 0.5
+                        if dist <= radius:
+                            pixels[idx] = bg_r
+                            pixels[idx + 1] = bg_g
+                            pixels[idx + 2] = bg_b
+                            pixels[idx + 3] = 255
+                        else:
+                            pixels[idx + 3] = 0
+
+                letter_top, letter_bottom = 14, 48
+                letter_left, letter_right = 20, 44
+                bar_height, stem_width = 7, 8
+                stem_left = int(cx) - stem_width // 2
+                stem_right = stem_left + stem_width
+
+                for y in range(size):
+                    for x in range(size):
+                        idx = (y * size + x) * 4
+                        is_t = False
+                        if (
+                            letter_top <= y < letter_top + bar_height
+                            and letter_left <= x < letter_right
+                        ):
+                            is_t = True
+                        if (
+                            letter_top + bar_height <= y < letter_bottom
+                            and stem_left <= x < stem_right
+                        ):
+                            is_t = True
+                        if is_t and pixels[idx + 3] > 0:
+                            pixels[idx : idx + 4] = [255, 255, 255, 255]
+
+                def _png_chunk(chunk_type, data):
+                    c = chunk_type + data
+                    crc = struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+                    return struct.pack(">I", len(data)) + c + crc
+
+                sig = b"\x89PNG\r\n\x1a\n"
+                ihdr = _png_chunk(
+                    b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+                )
+                raw_rows = b""
+                for y in range(size):
+                    raw_rows += b"\x00" + bytes(
+                        pixels[y * size * 4 : (y + 1) * size * 4]
+                    )
+                idat = _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
+                iend = _png_chunk(b"IEND", b"")
+                icon_path.write_bytes(sig + ihdr + idat + iend)
+                log.info("Generated fallback icon at %s", icon_path)
+                return icon_path
+            except Exception as exc:
+                log.warning("Failed to generate icon: %s", exc)
+                return None
+
+        def _on_open_in_telegram(self, action=None, param=None) -> None:
+            url = tg_proxy_url(_config)
+            log.info("Copying %s", url)
+            try:
+                pyperclip.copy(url)
+                show_info(
+                    f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
+                )
+            except Exception as exc:
+                log.error("Clipboard copy failed: %s", exc)
+                show_error(f"Не удалось скопировать ссылку:\n{exc}")
+
+        def _on_copy_link(self, action=None, param=None) -> None:
+            url = tg_proxy_url(_config)
+            log.info("Copying link: %s", url)
+            try:
+                pyperclip.copy(url)
+            except Exception as exc:
+                log.error("Clipboard copy failed: %s", exc)
+                show_error(f"Не удалось скопировать ссылку:\n{exc}")
+
+        def _on_restart(self, action=None, param=None) -> None:
+            threading.Thread(
+                target=lambda: restart_proxy(_config, show_error_from_thread),
+                daemon=True,
+            ).start()
+
+        def _on_edit_config(self, action=None, param=None) -> None:
+            if self._settings_window is not None:
+                self._settings_window.present()
+                return
+
+            cfg = dict(_config)
+
+            def on_saved(merged: dict) -> None:
+                _config.update(merged)
+                log.info("Config saved: %s", merged)
+                if self._tray_proc:
+                    self._tray_proc.update_config(_config)
+
+            self._settings_window = ProxySettingsWindow(
+                self, cfg, DEFAULT_CONFIG, on_saved=on_saved
             )
-        else:
-            show_info("Файл логов ещё не создан.")
+            self._settings_window.connect("close-request", self._on_settings_closed)
+            self._settings_window.present()
 
-    def _on_quit(self, action=None, param=None) -> None:
-        global _exiting
-        if _exiting:
-            return
-        _exiting = True
-        log.info("User requested exit")
-        if self._tray_icon:
-            self._tray_icon.stop()
-        self.quit()
+        def _on_settings_closed(self, window) -> bool:
+            self._settings_window = None
+            return False
 
-    def _show_first_run(self) -> None:
-        ensure_dirs()
-        if FIRST_RUN_MARKER.exists():
-            return
+        def _on_open_logs(self, action=None, param=None) -> None:
+            log.info("Opening log file: %s", LOG_FILE)
+            if LOG_FILE.exists():
+                env = {
+                    k: v
+                    for k, v in os.environ.items()
+                    if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
+                }
+                subprocess.Popen(
+                    ["xdg-open", str(LOG_FILE)],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            else:
+                show_info("Файл логов ещё не создан.")
 
-        def on_done(open_tg: bool) -> None:
-            FIRST_RUN_MARKER.touch()
-            if open_tg:
-                self._on_open_in_telegram()
+        def _on_quit(self, action=None, param=None) -> None:
+            global _exiting
+            if _exiting:
+                return
+            _exiting = True
+            log.info("User requested exit")
+            if self._tray_proc:
+                self._tray_proc.stop()
+            self.quit()
 
-        win = FirstRunWindow(
-            self,
-            _config,
-            DEFAULT_CONFIG,
-            on_done=on_done,
-        )
-        win.present()
+        def _show_first_run(self) -> None:
+            ensure_dirs()
+            if FIRST_RUN_MARKER.exists():
+                return
+
+            def on_done(open_tg: bool) -> None:
+                FIRST_RUN_MARKER.touch()
+                if open_tg:
+                    self._on_open_in_telegram()
+
+            win = FirstRunWindow(self, _config, DEFAULT_CONFIG, on_done=on_done)
+            win.present()
+
+    return TgWsProxyApp
 
 
 def _real_main() -> None:
@@ -387,15 +445,29 @@ def _real_main() -> None:
     _config = load_config()
     bootstrap(_config)
 
-    app = TgWsProxyApp()
+    tray_proc = None
+    if sys.platform == "linux":
+        tray_proc = TrayProcess("com.tgwsproxy.app", _config)
+
+    AppClass = get_app_class()
+    app = AppClass(tray_proc=tray_proc)
     try:
         app.run(sys.argv)
     finally:
+        if tray_proc:
+            tray_proc.stop()
         stop_proxy()
         release_lock()
 
 
 def main() -> None:
+    multiprocessing.freeze_support()
+    if sys.platform == "linux":
+        try:
+            multiprocessing.set_start_method("spawn")
+        except RuntimeError:
+            pass
+
     try:
         _real_main()
     except Exception as exc:

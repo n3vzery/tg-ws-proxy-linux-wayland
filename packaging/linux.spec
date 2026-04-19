@@ -38,6 +38,7 @@ a = Analysis(
         'locale',
         'gettext',
         '_locale',
+        'multiprocessing',
         'cryptography.hazmat.primitives.ciphers',
         'cryptography.hazmat.primitives.ciphers.algorithms',
         'cryptography.hazmat.primitives.ciphers.modes',
