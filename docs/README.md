@@ -294,4 +294,4 @@ Tray-приложение хранит данные в:
 
 ## Лицензия
 
-[MIT License](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/LICENSE)
+[MIT License](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/LICENSE)(ну ладно но гну все равно лучшее)
