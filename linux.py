@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 import traceback
-import webbrowser
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -399,7 +399,27 @@ def get_app_class():
                 return
 
             try:
-                webbrowser.open(LOG_FILE.as_uri())
+                # Try to find a default application for text/plain (text editor)
+                app_info = Gio.AppInfo.get_default_for_type("text/plain", False)
+
+                launched = False
+                if app_info:
+                    app_name = (app_info.get_name() or "").lower()
+                    app_exec = (app_info.get_executable() or "").lower()
+                    browsers = ["firefox", "chrome", "chromium", "opera", "browser"]
+
+                    if not any(b in app_name or b in app_exec for b in browsers):
+                        try:
+                            app_info.launch(
+                                [Gio.File.new_for_path(str(LOG_FILE))], None
+                            )
+                            launched = True
+                        except Exception as e:
+                            log.warning("Failed to launch default text editor: %s", e)
+
+                if not launched:
+                    # Fallback to xdg-open
+                    subprocess.Popen(["xdg-open", str(LOG_FILE)])
             except Exception as exc:
                 log.error("Unexpected error opening logs: %s", exc)
                 show_error(f"Произошла ошибка при открытии логов:\n{exc}")
