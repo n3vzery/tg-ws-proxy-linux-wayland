@@ -394,22 +394,23 @@ def get_app_class():
 
         def _on_open_logs(self, action=None, param=None) -> None:
             log.info("Opening log file: %s", LOG_FILE)
-            if LOG_FILE.exists():
-                env = {
-                    k: v
-                    for k, v in os.environ.items()
-                    if k not in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
-                }
-                subprocess.Popen(
-                    ["xdg-open", str(LOG_FILE)],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-            else:
+            if not LOG_FILE.exists():
                 show_info("Файл логов ещё не создан.")
+                return
+
+            try:
+                uri = Gio.File.new_for_path(str(LOG_FILE.absolute())).get_uri()
+                context = Gio.AppLaunchContext()
+                for var in ["VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"]:
+                    context.unsetenv(var)
+
+                Gio.AppInfo.launch_default_for_uri(uri, context)
+            except GLib.Error as exc:
+                log.error("Failed to open logs: %s", exc.message)
+                show_error(f"Не удалось открыть файл логов:\n{exc.message}")
+            except Exception as exc:
+                log.error("Unexpected error opening logs: %s", exc)
+                show_error(f"Произошла ошибка при открытии логов:\n{exc}")
 
         def _on_quit(self, action=None, param=None) -> None:
             global _exiting
