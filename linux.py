@@ -357,16 +357,78 @@ def get_app_class():
 
         def _on_open_in_telegram(self, action=None, param=None) -> None:
             url = tg_proxy_url(_config)
-            log.info("Copying %s", url)
+            env = _get_sanitized_env()
+
+            log.info("Opening Telegram with URL: %s", url)
+
+            try:
+                # 1. Try Gio.AppInfo for "tg" scheme
+                app_info = Gio.AppInfo.get_default_for_uri_scheme("tg")
+                if app_info:
+                    cmd_line = app_info.get_commandline()
+                    if cmd_line:
+                        try:
+                            args = shlex.split(cmd_line)
+                            new_args = []
+                            replaced = False
+                            for arg in args:
+                                if "%" in arg:
+                                    # Replace field codes: %u, %U, %f, %F
+                                    arg = arg.replace("%u", url)
+                                    arg = arg.replace("%U", url)
+                                    arg = arg.replace("%f", url)
+                                    arg = arg.replace("%F", url)
+                                    # Strip other field codes like %i, %c, %k
+                                    arg = re.sub(r"%[a-zA-Z]", "", arg)
+                                    if arg.strip():
+                                        new_args.append(arg)
+                                        replaced = True
+                                else:
+                                    new_args.append(arg)
+
+                            if not replaced:
+                                new_args.append(url)
+
+                            new_args = [a for a in new_args if a]
+                            log.info("Launching Telegram handler: %s", new_args)
+                            subprocess.Popen(new_args, env=env, start_new_session=True)
+                            return
+                        except Exception as e:
+                            log.warning(
+                                "Failed to launch Telegram handler via command line: %s",
+                                e,
+                            )
+
+                # 2. Fallback to xdg-open
+                log.info("Falling back to xdg-open")
+                try:
+                    subprocess.Popen(["xdg-open", url], env=env, start_new_session=True)
+                    return
+                except Exception as e:
+                    log.warning("xdg-open failed: %s", e)
+
+                # 3. Fallback to webbrowser.open
+                import webbrowser
+
+                if webbrowser.open(url):
+                    return
+            except Exception as exc:
+                log.error("Unexpected error launching Telegram: %s", exc)
+
+            # 4. Final fallback to clipboard
+            log.info("Final fallback to clipboard for %s", url)
             try:
                 clipboard = Gdk.Display.get_default().get_clipboard()
                 clipboard.set_content(Gdk.ContentProvider.new_for_value(url))
                 show_info(
-                    f"Ссылка скопирована в буфер обмена, отправьте её в Telegram и нажмите по ней ЛКМ:\n{url}"
+                    f"Ссылка скопирована в буфер обмена, так как не удалось автоматически открыть Telegram.\n\n"
+                    f"Отправьте её в Telegram (например, в «Избранное») и нажмите по ней:\n{url}"
                 )
             except Exception as exc:
                 log.error("Clipboard copy failed: %s", exc)
-                show_error(f"Не удалось скопировать ссылку:\n{exc}")
+                show_error(
+                    f"Не удалось открыть Telegram или скопировать ссылку:\n{exc}"
+                )
 
         def _on_copy_link(self, action=None, param=None) -> None:
             url = tg_proxy_url(_config)
