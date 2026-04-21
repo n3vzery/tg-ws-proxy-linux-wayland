@@ -128,7 +128,7 @@ def _format_cfproxy_auto_test_results(ok_domain, results: dict) -> Tuple[str, st
 # ---------------------------------------------------------------------------
 
 
-def show_error(text: str, title: str = "TG WS Proxy — Ошибка") -> None:
+def show_error(text: str, title: str = "TG WS Proxy - Ошибка") -> None:
     parent = _get_active_window()
     dialog = Gtk.MessageDialog(
         transient_for=parent,
@@ -183,7 +183,7 @@ def _get_active_window() -> Optional[Gtk.Window]:
 # ---------------------------------------------------------------------------
 
 
-def show_error_from_thread(text: str, title: str = "TG WS Proxy — Ошибка") -> None:
+def show_error_from_thread(text: str, title: str = "TG WS Proxy - Ошибка") -> None:
     GLib.idle_add(show_error, text, title)
 
 
@@ -223,7 +223,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         self._cfg = cfg
         self._default_config = default_config
         self._on_saved = on_saved
-        self.set_title("TG WS Proxy — Настройки")
+        self.set_title("TG WS Proxy - Настройки")
         self.set_default_size(480, 640)
         self.set_modal(True)
 
@@ -282,7 +282,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         self._host_row.set_text(str(cfg.get("host", dc["host"])))
         self._host_row.set_tooltip_text(
             "Адрес, на котором прокси принимает подключения.\n"
-            "Обычно 127.0.0.1 — локальная сеть, 0.0.0.0 — все интерфейсы"
+            "Обычно 127.0.0.1 - локальная сеть, 0.0.0.0 - все интерфейсы"
         )
         conn_group.add(self._host_row)
 
@@ -384,7 +384,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         self._cf_domain_row.set_text(saved_domain)
         self._cf_domain_row.set_tooltip_text(
             "Ваш собственный домен, проксируемый через Cloudflare, для WS-подключения.\n"
-            "Если не указан — выбирается автоматически из поддерживаемых доменов"
+            "Если не указан - выбирается автоматически из поддерживаемых доменов"
         )
         self._cf_domain_row.set_sensitive(self._cf_custom_row.get_active())
         cf_group.add(self._cf_domain_row)
@@ -404,7 +404,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         self._verbose_row = Adw.SwitchRow(title="Подробное логирование (verbose)")
         self._verbose_row.set_active(bool(cfg.get("verbose", False)))
         self._verbose_row.set_tooltip_text(
-            "Если включено, в файл логов пишется больше подробностей — "
+            "Если включено, в файл логов пишется больше подробностей - "
             "необходимо при поиске неполадок"
         )
         log_group.add(self._verbose_row)
@@ -414,7 +414,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         self._buf_row.set_value(int(cfg.get("buf_kb", dc["buf_kb"])))
         self._buf_row.set_tooltip_text(
             "Размер буфера приёма/передачи в килобайтах.\n"
-            "Больше значение — больше выделение памяти на сокет"
+            "Больше значение - больше выделение памяти на сокет"
         )
         log_group.add(self._buf_row)
 
@@ -462,7 +462,7 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             )
         elif st.get("ahead_of_release") and st.get("latest"):
             upd_status = (
-                f"У вас {__version__} — новее последнего релиза на GitHub "
+                f"У вас {__version__} - новее последнего релиза на GitHub "
                 f"({st['latest']})."
             )
         else:

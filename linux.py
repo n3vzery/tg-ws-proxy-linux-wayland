@@ -3,10 +3,10 @@ from __future__ import annotations
 import locale
 import multiprocessing
 import os
-import subprocess
 import sys
 import threading
 import traceback
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
@@ -399,15 +399,7 @@ def get_app_class():
                 return
 
             try:
-                uri = Gio.File.new_for_path(str(LOG_FILE.absolute())).get_uri()
-                context = Gio.AppLaunchContext()
-                for var in ["VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"]:
-                    context.unsetenv(var)
-
-                Gio.AppInfo.launch_default_for_uri(uri, context)
-            except GLib.Error as exc:
-                log.error("Failed to open logs: %s", exc.message)
-                show_error(f"Не удалось открыть файл логов:\n{exc.message}")
+                webbrowser.open(LOG_FILE.as_uri())
             except Exception as exc:
                 log.error("Unexpected error opening logs: %s", exc)
                 show_error(f"Произошла ошибка при открытии логов:\n{exc}")
@@ -492,7 +484,7 @@ def main() -> None:
                     modal=True,
                     message_type=Gtk.MessageType.ERROR,
                     buttons=Gtk.ButtonsType.OK,
-                    text="TG WS Proxy — Критическая ошибка",
+                    text="TG WS Proxy - Критическая ошибка",
                 )
                 dlg.set_property("secondary-text", error_msg)
                 dlg.connect("response", lambda d, r: d.destroy())

@@ -373,7 +373,7 @@ def maybe_notify_update(
             ver = st.get("latest") or "?"
             if ask_open(
                 f"Доступна новая версия: {ver}\n\nОткрыть страницу релиза в браузере?",
-                "TG WS Proxy — обновление",
+                "TG WS Proxy - обновление",
             ):
                 webbrowser.open(url)
         except Exception as exc:
