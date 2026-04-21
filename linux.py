@@ -3,10 +3,12 @@ from __future__ import annotations
 import locale
 import multiprocessing
 import os
+import re
 import sys
 import threading
-import traceback
+import shlex
 import subprocess
+import traceback
 from pathlib import Path
 from typing import Optional
 
@@ -38,6 +40,19 @@ from utils.tray_common import (
 
 _config: dict = {}
 _exiting = False
+
+
+def _get_sanitized_env() -> dict:
+    """Restore original environment variables for child processes."""
+    env = os.environ.copy()
+    for var in ["LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"]:
+        orig = var + "_ORIG"
+        if orig in env:
+            env[var] = env[orig]
+            del env[orig]
+        else:
+            env.pop(var, None)
+    return env
 
 
 # --- Tray Process Logic ---
@@ -398,28 +413,58 @@ def get_app_class():
                 show_info("Файл логов ещё не создан.")
                 return
 
+            env = _get_sanitized_env()
+
             try:
                 # Try to find a default application for text/plain (text editor)
                 app_info = Gio.AppInfo.get_default_for_type("text/plain", False)
 
-                launched = False
                 if app_info:
-                    app_name = (app_info.get_name() or "").lower()
-                    app_exec = (app_info.get_executable() or "").lower()
-                    browsers = ["firefox", "chrome", "chromium", "opera", "browser"]
-
-                    if not any(b in app_name or b in app_exec for b in browsers):
+                    cmd_line = app_info.get_commandline()
+                    if cmd_line:
                         try:
-                            app_info.launch(
-                                [Gio.File.new_for_path(str(LOG_FILE))], None
-                            )
-                            launched = True
-                        except Exception as e:
-                            log.warning("Failed to launch default text editor: %s", e)
+                            args = shlex.split(cmd_line)
+                            new_args = []
+                            replaced = False
+                            for arg in args:
+                                if "%" in arg:
+                                    # Replace field codes: %f, %F, %u, %U
+                                    # We use the path for all of them as most editors prefer it
+                                    arg = arg.replace("%f", str(LOG_FILE))
+                                    arg = arg.replace("%F", str(LOG_FILE))
+                                    arg = arg.replace("%u", str(LOG_FILE))
+                                    arg = arg.replace("%U", str(LOG_FILE))
+                                    # Strip other field codes like %i, %c, %k
+                                    arg = re.sub(r"%[a-zA-Z]", "", arg)
+                                    if arg.strip():
+                                        new_args.append(arg)
+                                        replaced = True
+                                else:
+                                    new_args.append(arg)
 
-                if not launched:
-                    # Fallback to xdg-open
-                    subprocess.Popen(["xdg-open", str(LOG_FILE)])
+                            if not replaced:
+                                new_args.append(str(LOG_FILE))
+
+                            new_args = [a for a in new_args if a]
+                            log.info("Launching text editor: %s", new_args)
+                            subprocess.Popen(new_args, env=env, start_new_session=True)
+                            return
+                        except Exception as e:
+                            log.warning(
+                                "Failed to launch text editor via command line: %s", e
+                            )
+
+                # Fallback to xdg-open
+                log.info("Falling back to xdg-open")
+                try:
+                    subprocess.Popen(
+                        ["xdg-open", str(LOG_FILE)], env=env, start_new_session=True
+                    )
+                except Exception as e:
+                    log.warning("xdg-open failed: %s", e)
+                    import webbrowser
+
+                    webbrowser.open(LOG_FILE.as_uri())
             except Exception as exc:
                 log.error("Unexpected error opening logs: %s", exc)
                 show_error(f"Произошла ошибка при открытии логов:\n{exc}")
