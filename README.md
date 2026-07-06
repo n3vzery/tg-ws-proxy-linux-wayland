@@ -1,6 +1,6 @@
-# TG WS Proxy — Linux / Wayland
+# TG WS Proxy - Linux / Wayland
 
-**Версия 1.8.1** · форк [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) с нативным **GTK4 / Adwaita** интерфейсом и поддержкой **Wayland**.
+**Версия 1.8.1**, форк [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) с нативным **GTK4 / Adwaita** интерфейсом и поддержкой **Wayland**.
 
 Локальный MTProto-прокси для Telegram Desktop. Перенаправляет трафик через WebSocket (TLS) к датацентрам Telegram. Данные остаются зашифрованными, сторонние серверы не нужны.
 
@@ -21,10 +21,10 @@ Telegram Desktop → MTProto Proxy (127.0.0.1:1443) → WebSocket → Telegram D
 
 ## Скачать
 
-Готовые сборки — на [странице релизов](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/releases):
+Готовые сборки на [странице релизов](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/releases):
 
-- **`TgWsProxy_linux_amd64`** — бинарник для x86_64 (любой дистрибутив)
-- **`TgWsProxy_linux_amd64.deb`** — пакет для Debian / Ubuntu
+- **`TgWsProxy_linux_amd64`**: бинарник для x86_64 (любой дистрибутив)
+- **`TgWsProxy_linux_amd64.deb`**: пакет для Debian / Ubuntu
 
 ```bash
 chmod +x TgWsProxy_linux_amd64
@@ -41,7 +41,7 @@ paru -S tg-ws-proxy-bin
 
 ## Быстрый старт
 
-1. Запустите приложение — оно появится в **системном трее**
+1. Запустите приложение, оно появится в **системном трее**
 2. При первом запуске откроется окно с инструкцией
 3. Подключите Telegram:
 
@@ -54,10 +54,10 @@ paru -S tg-ws-proxy-bin
 
 ### Меню трея
 
-- **Открыть в Telegram** — настроить прокси через `tg://proxy`
+- **Открыть в Telegram**: настроить прокси через `tg://proxy`
 - **Скопировать ссылку**
 - **Перезапустить прокси**
-- **Настройки...** — GUI-редактор конфигурации
+- **Настройки...**: GUI-редактор конфигурации
 - **Открыть логи**
 - **Выход**
 
@@ -108,7 +108,7 @@ python3 -m venv --system-site-packages .venv
 
 ## Не грузит фото / видео?
 
-В настройках прокси (DC → IP) оставьте только `4:149.154.167.220`. Если не помогло — очистите поле полностью.
+В настройках прокси (DC → IP) оставьте только `4:149.154.167.220`. Если не помогло, очистите поле полностью.
 
 Подробнее про CF-прокси: [docs/CfProxy.md](docs/CfProxy.md)
 
