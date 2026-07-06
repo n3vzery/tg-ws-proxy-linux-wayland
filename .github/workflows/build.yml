@@ -9,9 +9,9 @@ on:
         required: true
         default: false
       version:
-        description: "Release version tag (e.g. v1.0.0)"
+        description: "Release version tag (e.g. v1.8.1)"
         required: false
-        default: "v1.0.0"
+        default: "v1.8.1"
 
 permissions:
   contents: write
@@ -22,6 +22,9 @@ env:
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.version.outputs.app_version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -48,6 +51,18 @@ jobs:
           .venv/bin/pip install .
           .venv/bin/pip install "pyinstaller==6.13.0"
 
+      - name: Resolve version
+        id: version
+        run: |
+          APP_VERSION="$(.venv/bin/python -c 'from proxy import __version__; print(__version__)')"
+          INPUT_TAG="${{ github.event.inputs.version }}"
+          INPUT_TAG="${INPUT_TAG#v}"
+          if [ "$INPUT_TAG" != "$APP_VERSION" ]; then
+            echo "::warning::Workflow tag v${INPUT_TAG} differs from proxy.__version__ ${APP_VERSION}"
+          fi
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=v${INPUT_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Verify icon.png
         run: file icon.png
 
@@ -60,8 +75,7 @@ jobs:
       - name: Create .deb package
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.inputs.version }}"
-          VERSION="${VERSION#v}"
+          VERSION="${{ steps.version.outputs.app_version }}"
           PKG_ROOT="pkg"
 
           rm -rf "$PKG_ROOT"
@@ -132,11 +146,11 @@ jobs:
 
       - name: Create GitHub Release
         run: |
-          gh release create "${{ github.event.inputs.version }}" \
-            --title "TG WS Proxy ${{ github.event.inputs.version }}" \
+          gh release create "${{ needs.build-linux.outputs.release_tag }}" \
+            --title "TG WS Proxy ${{ needs.build-linux.outputs.release_tag }}" \
             --notes "##
 
           ### [❤️ Поддержать развитие проекта](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/Funding.md)" || echo "Release already exists"
-          gh release upload "${{ github.event.inputs.version }}" dist/* --clobber
+          gh release upload "${{ needs.build-linux.outputs.release_tag }}" dist/* --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

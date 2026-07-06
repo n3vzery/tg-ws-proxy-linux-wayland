@@ -1,6 +1,5 @@
 """
-Default configuration values for the tray application.
-Autostart on Linux uses XDG .desktop files.
+Значения по умолчанию для Linux tray-приложения (GTK4/Wayland).
 """
 from __future__ import annotations
 
@@ -17,8 +16,9 @@ _TRAY_DEFAULTS: Dict[str, Any] = {
     "buf_kb": 256,
     "pool_size": 4,
     "cfproxy": True,
-    "cfproxy_priority": True,
-    "cfproxy_user_domain": "",
+    "cfproxy_user_domain": [],
+    "cfproxy_worker_domain": [],
+    "ws_keepalive_interval": 30,
     "autostart": False,
 }
 

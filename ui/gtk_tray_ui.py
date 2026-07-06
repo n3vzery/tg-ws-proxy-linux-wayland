@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from proxy import __version__, get_link_host, parse_dc_ip_list  # noqa: E402
+from proxy import __version__, coerce_domain_list, get_link_host, parse_dc_ip_list  # noqa: E402
 from proxy.balancer import balancer  # noqa: E402
 from utils.update_check import RELEASES_PAGE_URL, get_status  # noqa: E402
 
@@ -20,7 +20,18 @@ from utils.update_check import RELEASES_PAGE_URL, get_status  # noqa: E402
 _CFPROXY_HELP_URL = (
     "https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/CfProxy.md"
 )
+_CFWORKER_HELP_URL = (
+    "https://github.com/n3vzery/tg-ws-proxy-linux-wayland/blob/main/docs/CfProxy.md"
+)
 _CFPROXY_TEST_DCS = [1, 2, 3, 4, 5, 203]
+_CFWORKER_TEST_DST = {
+    1: "149.154.175.50",
+    2: "149.154.167.51",
+    3: "149.154.175.100",
+    4: "149.154.167.91",
+    5: "149.154.171.5",
+    203: "91.105.192.100",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -28,7 +39,7 @@ _CFPROXY_TEST_DCS = [1, 2, 3, 4, 5, 203]
 # ---------------------------------------------------------------------------
 
 
-def _run_cfproxy_connectivity_test(domain: str) -> dict:
+def _run_connectivity_test(cases: list) -> dict:
     import base64
     import ssl
 
@@ -36,15 +47,14 @@ def _run_cfproxy_connectivity_test(domain: str) -> dict:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     results = {}
-    for dc in _CFPROXY_TEST_DCS:
-        host = f"kws{dc}.{domain}"
+    for dc, connect_host, sni_host, req_host, path in cases:
         try:
-            with _socket.create_connection((host, 443), timeout=5) as raw:
-                with ctx.wrap_socket(raw, server_hostname=host) as ssock:
+            with _socket.create_connection((connect_host, 443), timeout=5) as raw:
+                with ctx.wrap_socket(raw, server_hostname=sni_host) as ssock:
                     ws_key = base64.b64encode(os.urandom(16)).decode()
                     req = (
-                        f"GET /apiws HTTP/1.1\r\n"
-                        f"Host: {host}\r\n"
+                        f"GET {path} HTTP/1.1\r\n"
+                        f"Host: {req_host}\r\n"
                         f"Upgrade: websocket\r\n"
                         f"Connection: Upgrade\r\n"
                         f"Sec-WebSocket-Key: {ws_key}\r\n"
@@ -73,6 +83,31 @@ def _run_cfproxy_connectivity_test(domain: str) -> dict:
             msg = str(exc)
             results[dc] = msg[:60] if len(msg) > 60 else msg
     return results
+
+
+def _run_cfproxy_connectivity_test(domain: str) -> dict:
+    cases = []
+    for dc in _CFPROXY_TEST_DCS:
+        host = f"kws{dc}.{domain}"
+        cases.append((dc, host, host, host, "/apiws"))
+    return _run_connectivity_test(cases)
+
+
+def _run_cfworker_connectivity_test(domain: str) -> dict:
+    cases = []
+    for dc in _CFPROXY_TEST_DCS:
+        dst = _CFWORKER_TEST_DST[dc]
+        path = f"/apiws?dst={dst}&dc={dc}&media=0"
+        cases.append((dc, domain, domain, domain, path))
+    return _run_connectivity_test(cases)
+
+
+def _run_cfproxy_multi_test(domains: list) -> dict:
+    return {domain: _run_cfproxy_connectivity_test(domain) for domain in domains}
+
+
+def _run_cfworker_multi_test(domains: list) -> dict:
+    return {domain: _run_cfworker_connectivity_test(domain) for domain in domains}
 
 
 def _run_cfproxy_auto_test(domains: list) -> tuple:
@@ -121,6 +156,27 @@ def _format_cfproxy_auto_test_results(ok_domain, results: dict) -> Tuple[str, st
         msg = "\u2717 Ни один из автоматических CF-доменов не отвечает.\n"
         msg += "Возможно, блокировка или проблемы с сетью."
     return title, msg
+
+
+def _format_multi_connectivity_results(
+    title: str, per_domain: dict, label_prefix: str = "DC"
+) -> Tuple[str, str]:
+    lines = []
+    for domain, results in per_domain.items():
+        ok = [dc for dc, v in results.items() if v is True]
+        fail = [(dc, v) for dc, v in results.items() if v is not True]
+        if len(ok) == len(_CFPROXY_TEST_DCS):
+            lines.append(f"\u2713 {domain}: все серверы доступны")
+        elif not ok:
+            lines.append(f"\u2717 {domain}: недоступен")
+            for dc, v in fail:
+                lines.append(f"    {label_prefix}{dc}: {v}")
+        else:
+            lines.append(
+                f"~ {domain}: {len(ok)}/{len(_CFPROXY_TEST_DCS)} "
+                f"({', '.join(f'{label_prefix}{dc}' for dc in ok)})"
+            )
+    return title, "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -352,15 +408,6 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         )
         cf_group.add(self._cfproxy_row)
 
-        self._cfproxy_priority_row = Adw.SwitchRow(title="Приоритет CF-прокси")
-        self._cfproxy_priority_row.set_active(
-            bool(cfg.get("cfproxy_priority", dc.get("cfproxy_priority", True)))
-        )
-        self._cfproxy_priority_row.set_tooltip_text(
-            "Пробовать CF-прокси раньше прямого TCP-подключения"
-        )
-        cf_group.add(self._cfproxy_priority_row)
-
         self._cf_test_btn = Gtk.Button(label="Тест")
         self._cf_test_btn.set_valign(Gtk.Align.CENTER)
         self._cf_test_btn.connect("clicked", self._on_cf_test)
@@ -369,24 +416,16 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         cf_test_row.add_suffix(self._cf_test_btn)
         cf_group.add(cf_test_row)
 
-        self._cf_custom_row = Adw.SwitchRow(title="Свой домен")
-        self._cf_custom_row.set_active(
-            bool(cfg.get("cfproxy_user_domain", dc.get("cfproxy_user_domain", "")))
+        self._cf_domain_row = Adw.EntryRow(title="Свои CF-домены")
+        saved_domains = ", ".join(
+            coerce_domain_list(cfg.get("cfproxy_user_domain", dc.get("cfproxy_user_domain", [])))
         )
-        self._cf_custom_row.set_tooltip_text(
-            "Указать свой домен вместо автоматического выбора"
-        )
-        self._cf_custom_row.connect("notify::active", self._on_cf_custom_toggled)
-        cf_group.add(self._cf_custom_row)
-
-        self._cf_domain_row = Adw.EntryRow(title="Домен")
-        saved_domain = cfg.get("cfproxy_user_domain", dc.get("cfproxy_user_domain", ""))
-        self._cf_domain_row.set_text(saved_domain)
+        self._cf_domain_row.set_text(saved_domains)
         self._cf_domain_row.set_tooltip_text(
-            "Ваш собственный домен, проксируемый через Cloudflare, для WS-подключения.\n"
-            "Если не указан - выбирается автоматически из поддерживаемых доменов"
+            "Ваши домены, проксируемые через Cloudflare, для WS-подключения.\n"
+            "Несколько доменов через запятую. Если не указаны - "
+            "выбираются автоматически из поддерживаемых доменов"
         )
-        self._cf_domain_row.set_sensitive(self._cf_custom_row.get_active())
         cf_group.add(self._cf_domain_row)
 
         help_row = Adw.ActionRow(title="Документация CfProxy")
@@ -395,6 +434,37 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
         help_btn.connect("clicked", lambda *_: webbrowser.open(_CFPROXY_HELP_URL))
         help_row.add_suffix(help_btn)
         cf_group.add(help_row)
+
+        cf_worker_group = Adw.PreferencesGroup()
+        cf_worker_group.set_title("Cloudflare Worker")
+        page.add(cf_worker_group)
+
+        self._cf_worker_domain_row = Adw.EntryRow(title="CF Worker домены")
+        saved_worker_domains = ", ".join(
+            coerce_domain_list(
+                cfg.get("cfproxy_worker_domain", dc.get("cfproxy_worker_domain", []))
+            )
+        )
+        self._cf_worker_domain_row.set_text(saved_worker_domains)
+        self._cf_worker_domain_row.set_tooltip_text(
+            "Домены Cloudflare Worker для обхода блокировок.\n"
+            "Несколько доменов через запятую"
+        )
+        cf_worker_group.add(self._cf_worker_domain_row)
+
+        self._cf_worker_test_btn = Gtk.Button(label="Тест")
+        self._cf_worker_test_btn.set_valign(Gtk.Align.CENTER)
+        self._cf_worker_test_btn.connect("clicked", self._on_cf_worker_test)
+        cf_worker_test_row = Adw.ActionRow(title="Проверить CF Worker")
+        cf_worker_test_row.add_suffix(self._cf_worker_test_btn)
+        cf_worker_group.add(cf_worker_test_row)
+
+        worker_help_row = Adw.ActionRow(title="Документация CfWorker")
+        worker_help_btn = Gtk.Button(label="?")
+        worker_help_btn.set_valign(Gtk.Align.CENTER)
+        worker_help_btn.connect("clicked", lambda *_: webbrowser.open(_CFWORKER_HELP_URL))
+        worker_help_row.add_suffix(worker_help_btn)
+        cf_worker_group.add(worker_help_row)
 
         # --- Logging & Performance ---
         log_group = Adw.PreferencesGroup()
@@ -494,24 +564,17 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
     def _on_regen_secret(self, _btn=None) -> None:
         self._secret_row.set_text(os.urandom(16).hex())
 
-    def _on_cf_custom_toggled(self, row, _param) -> None:
-        active = row.get_active()
-        self._cf_domain_row.set_sensitive(active)
-        if not active:
-            self._cf_domain_row.set_text("")
-
     def _on_cf_test(self, _btn=None) -> None:
-        use_custom = self._cf_custom_row.get_active()
-        domain = self._cf_domain_row.get_text().strip() if use_custom else ""
+        domains = coerce_domain_list(self._cf_domain_row.get_text())
         btn = self._cf_test_btn
         btn.set_sensitive(False)
         btn.set_label("...")
 
-        if domain:
+        if domains:
 
             def _worker():
-                res = _run_cfproxy_connectivity_test(domain)
-                GLib.idle_add(self._on_cf_test_done, btn, domain, res, None, res)
+                per = _run_cfproxy_multi_test(domains)
+                GLib.idle_add(self._on_cf_multi_test_done, btn, "CF-прокси", per, "kws")
 
             threading.Thread(target=_worker, daemon=True).start()
         else:
@@ -522,6 +585,23 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
 
             threading.Thread(target=_worker_auto, daemon=True).start()
 
+    def _on_cf_worker_test(self, _btn=None) -> None:
+        domains = coerce_domain_list(self._cf_worker_domain_row.get_text())
+        if not domains:
+            show_error("Укажите хотя бы один CF Worker домен.")
+            return
+        btn = self._cf_worker_test_btn
+        btn.set_sensitive(False)
+        btn.set_label("...")
+
+        def _worker():
+            per = _run_cfworker_multi_test(domains)
+            GLib.idle_add(
+                self._on_cf_multi_test_done, btn, "CF Worker", per, "DC"
+            )
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _on_cf_test_done(self, btn, domain, results, is_auto, *args) -> None:
         btn.set_sensitive(True)
         btn.set_label("Тест")
@@ -529,6 +609,12 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             title, msg = _format_cfproxy_auto_test_results(domain, results)
         else:
             title, msg = _format_cfproxy_test_results(domain, results)
+        show_info(msg, title)
+
+    def _on_cf_multi_test_done(self, btn, title, per_domain, label_prefix) -> None:
+        btn.set_sensitive(True)
+        btn.set_label("Тест")
+        title, msg = _format_multi_connectivity_results(title, per_domain, label_prefix)
         show_info(msg, title)
 
     def _on_save(self, _btn=None) -> None:
@@ -595,11 +681,9 @@ class ProxySettingsWindow(Adw.ApplicationWindow):
             "log_max_mb": float(self._log_mb_row.get_value()),
             "check_updates": self._check_updates_row.get_active(),
             "cfproxy": self._cfproxy_row.get_active(),
-            "cfproxy_priority": self._cfproxy_priority_row.get_active(),
-            "cfproxy_user_domain": (
-                self._cf_domain_row.get_text().strip()
-                if self._cf_custom_row.get_active()
-                else ""
+            "cfproxy_user_domain": coerce_domain_list(self._cf_domain_row.get_text()),
+            "cfproxy_worker_domain": coerce_domain_list(
+                self._cf_worker_domain_row.get_text()
             ),
             "autostart": self._autostart_row.get_active(),
         }

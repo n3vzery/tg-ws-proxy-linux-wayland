@@ -7,7 +7,7 @@ name = "tg-ws-proxy"
 dynamic = ["version"]
 
 description = "Telegram Desktop WebSocket Bridge Proxy"
-readme = "docs/README.md"
+readme = "README.md"
 requires-python = ">=3.9"
 
 license = { name = "MIT", file = "LICENSE" }
@@ -35,10 +35,10 @@ classifiers = [
 
 dependencies = [
     "pygobject>=3.42",
-    "psutil>=7.0",
-    "cryptography>=43.0",
-    "pystray>=0.19.5",
-    "Pillow>=10.0.0",
+    "psutil==7.0.0",
+    "cryptography==46.0.5",
+    "pystray==0.19.5",
+    "Pillow==12.1.1",
 ]
 
 [project.scripts]
