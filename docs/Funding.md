@@ -2,10 +2,10 @@
 >
 > ### 🎉 Поддержать меня
 >
-> **USDT (TRC20)**: `TXPnKs2Ww1RD8JN6nChFUVmi5r2hqrWjuu`  
-> **BTC**: `bc1qr8vd6jelkyyry3m4mq6z5txdx4pl856fu6ss0w`  
-> **ETH**: `0x1417878fdc5047E670a77748B34819b9A49C72F1`  
-> **Другие монеты**: https://nowpayments.io/donation/flowseal
+> **Solana**: `CyAcEFouumgnAqm4Z24frQVgwuRDapLK3FnMtVPRLYKN`  
+> **Ethereum**: `0x064532f115223298bd34551cea3b5563c101a115`  
+> **Bitcoin (SegWit)**: `bc1ql8k70eavvyllcxafxq6jvsgf47zepzl7d3qegu`  
+> **Bitcoin (Taproot)**: `bc1pdqzfvxfwwrsn63c96dqzcxsekmufe52hrwgskwxmm64uep7mphuqmafdel`
 
 ##
 
