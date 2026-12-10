@@ -1,6 +1,6 @@
 # TG WS Proxy - Linux / Wayland
 
-**Версия 1.8.1**, форк [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) с нативным **GTK4 / Adwaita** интерфейсом и поддержкой **Wayland**.
+**Версия 1.12.0**, форк [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) с нативным **GTK4 / Adwaita** интерфейсом и поддержкой **Wayland**.
 
 Локальный MTProto-прокси для Telegram Desktop. Перенаправляет трафик через WebSocket (TLS) к датацентрам Telegram. Данные остаются зашифрованными, сторонние серверы не нужны.
 
@@ -17,7 +17,7 @@ Telegram Desktop → MTProto Proxy (127.0.0.1:1443) → WebSocket → Telegram D
 | Wayland | частично | **полная поддержка** |
 | Платформы | Win / macOS / Linux | **только Linux** |
 
-Ядро прокси синхронизировано с upstream **v1.8.1**: CF Worker, пул WebSocket, SNI fronting, улучшенный fallback.
+Ядро прокси синхронизировано с upstream **v1.12.0**: CF Worker, пул WebSocket, SNI fronting, улучшенный fallback, HTTP/2 через Cloudflare.
 
 ## Скачать
 
@@ -123,9 +123,11 @@ python3 -m venv --system-site-packages .venv
   "secret": "...",
   "dc_ip": ["2:149.154.167.220", "4:149.154.167.220"],
   "cfproxy": true,
+  "h2": true,
   "cfproxy_user_domain": [],
   "cfproxy_worker_domain": [],
-  "ws_keepalive_interval": 30,
+  "force_test_dc": false,
+  "no_secure": false,
   "check_updates": true,
   "autostart": false
 }

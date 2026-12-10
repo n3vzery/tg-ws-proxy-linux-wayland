@@ -11,14 +11,16 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
+from copy import deepcopy
 
 import psutil
 
-from proxy import __version__, coerce_domain_list, get_link_host, parse_dc_ip_list, proxy_config
+from proxy import __version__, get_link_host, parse_dc_ip_list, proxy_config, coerce_domain_list
+from proxy.utils import DomainCensorFilter
 from proxy.tg_ws_proxy import _run
 from utils.default_config import default_tray_config
 from utils.diagnostics import diagnose_listen_error
-from utils.logging_setup import build_log_handler
+from utils.logging_setup import build_log_handler, set_verbose_logging
 
 log = logging.getLogger("tg-ws-tray")
 
@@ -189,7 +191,6 @@ def _migrate_config(cfg: dict) -> None:
         cfg["cfproxy_user_domain"] = coerce_domain_list(cfg["cfproxy_user_domain"])
     cfg.pop("cfproxy_priority", None)
     cfg.setdefault("cfproxy_worker_domain", [])
-    cfg.setdefault("ws_keepalive_interval", 30)
     cfg.setdefault("autostart", False)
 
 
@@ -200,13 +201,21 @@ def load_config() -> dict:
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if "cfproxy_user_domain_enabled" not in data:
+                data["cfproxy_user_domain_enabled"] = bool(
+                    coerce_domain_list(data.get("cfproxy_user_domain"))
+                )
+            if "cfproxy_worker_enabled" not in data:
+                data["cfproxy_worker_enabled"] = bool(
+                    coerce_domain_list(data.get("cfproxy_worker_domain"))
+                )
             for k, v in DEFAULT_CONFIG.items():
                 data.setdefault(k, v)
             cfg = data
         except Exception as exc:
             log.warning("Failed to load config: %s", repr(exc))
     if cfg is None:
-        cfg = dict(DEFAULT_CONFIG)
+        cfg = deepcopy(DEFAULT_CONFIG)
     _migrate_config(cfg)
     return cfg
 
@@ -219,26 +228,25 @@ def save_config(cfg: dict) -> None:
 
 # logging
 
-_LOG_FMT_FILE = "%(asctime)s  %(levelname)-5s  %(name)s  %(message)s"
 _LOG_FMT_CONSOLE = "%(asctime)s  %(levelname)-5s  %(message)s"
 
 
 def setup_logging(verbose: bool = False, log_max_mb: float = 5) -> None:
     ensure_dirs()
-    level = logging.DEBUG if verbose else logging.INFO
+    set_verbose_logging(verbose)
     root = logging.getLogger()
-    root.setLevel(level)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
 
     fh = build_log_handler(str(LOG_FILE), log_max_mb=log_max_mb, backups=1)
     fh.setLevel(logging.DEBUG)
-    fh.setFormatter(logging.Formatter(_LOG_FMT_FILE, datefmt="%Y-%m-%d %H:%M:%S"))
+    fh.addFilter(DomainCensorFilter())
     root.addHandler(fh)
 
     if not IS_FROZEN:
         ch = logging.StreamHandler(sys.stdout)
-        ch.setLevel(level)
+        ch.setLevel(logging.DEBUG)
         ch.setFormatter(logging.Formatter(_LOG_FMT_CONSOLE, datefmt="%H:%M:%S"))
+        ch.addFilter(DomainCensorFilter())
         root.addHandler(ch)
 
 
@@ -279,6 +287,11 @@ def set_autostart_enabled(enabled: bool) -> None:
 
 _proxy_thread: Optional[threading.Thread] = None
 _async_stop: Optional[Tuple[asyncio.AbstractEventLoop, asyncio.Event]] = None
+_stop_requested = threading.Event()
+_lifecycle_version = 0
+# Tray actions run start/stop/restart from worker threads; serialise them so
+# repeated clicks cannot interleave and start two proxies
+_lifecycle_lock = threading.Lock()
 
 
 def _run_proxy_thread(show_error: Callable[[str], None]) -> None:
@@ -288,6 +301,8 @@ def _run_proxy_thread(show_error: Callable[[str], None]) -> None:
     asyncio.set_event_loop(loop)
     stop_ev = asyncio.Event()
     _async_stop = (loop, stop_ev)
+    if _stop_requested.is_set():
+        stop_ev.set()
 
     try:
         loop.run_until_complete(_run(stop_event=stop_ev))
@@ -299,8 +314,19 @@ def _run_proxy_thread(show_error: Callable[[str], None]) -> None:
         if diagnose_called:
             diagnose_called()
     finally:
-        loop.close()
+        pending = [
+            task for task in asyncio.all_tasks(loop)
+            if not task.done()
+        ]
+        for task in pending:
+            task.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(
+                *pending, return_exceptions=True
+            ))
+        loop.run_until_complete(loop.shutdown_asyncgens())
         _async_stop = None
+        loop.close()
 
 
 def apply_proxy_config(cfg: dict) -> bool:
@@ -319,57 +345,108 @@ def apply_proxy_config(cfg: dict) -> bool:
     pc.buffer_size = max(4, cfg.get("buf_kb", DEFAULT_CONFIG["buf_kb"])) * 1024
     pc.pool_size = max(0, cfg.get("pool_size", DEFAULT_CONFIG["pool_size"]))
     pc.fallback_cfproxy = cfg.get("cfproxy", DEFAULT_CONFIG["cfproxy"])
-    pc.cfproxy_user_domains = coerce_domain_list(
+    pc.cfproxy_h2_media = cfg.get("h2", DEFAULT_CONFIG["h2"])
+    cfproxy_user_domains = coerce_domain_list(
         cfg.get("cfproxy_user_domain", DEFAULT_CONFIG["cfproxy_user_domain"])
     )
-    pc.cfproxy_worker_domains = coerce_domain_list(
+    cfproxy_worker_domains = coerce_domain_list(
         cfg.get("cfproxy_worker_domain", DEFAULT_CONFIG["cfproxy_worker_domain"])
     )
-    pc.ws_keepalive_interval = max(
-        0, cfg.get("ws_keepalive_interval", DEFAULT_CONFIG["ws_keepalive_interval"])
+    pc.cfproxy_user_domains = (
+        cfproxy_user_domains
+        if cfg.get("cfproxy_user_domain_enabled", bool(cfproxy_user_domains))
+        else []
     )
+    pc.cfproxy_worker_domains = (
+        cfproxy_worker_domains
+        if cfg.get("cfproxy_worker_enabled", bool(cfproxy_worker_domains))
+        else []
+    )
+    pc.force_test_dc = cfg.get("force_test_dc", DEFAULT_CONFIG["force_test_dc"])
+    pc.disable_secure = cfg.get("no_secure", DEFAULT_CONFIG["no_secure"])
     return True
 
 
 def start_proxy(cfg: dict, on_error: Callable[[str], None]) -> None:
+    global _lifecycle_version
+    with _lifecycle_lock:
+        previous = _proxy_thread
+        if previous and previous.is_alive() and not _stop_requested.is_set():
+            log.info("Proxy already running")
+            return
+        _lifecycle_version += 1
+        version = _lifecycle_version
+
+    # Update recovery can call start_proxy() after a timed-out stop, too.
+    # Leave the lock free so a later stop can cancel this pending start.
+    if previous and previous.is_alive():
+        previous.join()
+    _start_proxy_if_current(cfg, on_error, version)
+
+
+def _start_proxy_if_current(cfg: dict, on_error: Callable[[str], None], version: int) -> None:
     global _proxy_thread
-    if _proxy_thread and _proxy_thread.is_alive():
-        log.info("Proxy already running")
-        return
+    with _lifecycle_lock:
+        if version != _lifecycle_version:
+            return
+        if apply_proxy_config(cfg):
+            pc = proxy_config
+            log.info("Starting proxy on %s:%d ...", pc.host, pc.port)
+            _proxy_thread = threading.Thread(
+                target=_run_proxy_thread, args=(on_error,), daemon=True, name="proxy"
+            )
+            _stop_requested.clear()
+            _proxy_thread.start()
+            return
 
-    if not apply_proxy_config(cfg):
-        on_error("Ошибка конфигурации DC → IP.")
-        return
+    on_error("Ошибка конфигурации DC → IP.")
 
-    pc = proxy_config
-    log.info("Starting proxy on %s:%d ...", pc.host, pc.port)
-    _proxy_thread = threading.Thread(
-        target=_run_proxy_thread, args=(on_error,), daemon=True, name="proxy"
-    )
-    _proxy_thread.start()
+
+def _request_proxy_stop():
+    global _lifecycle_version
+    # Called under _lifecycle_lock. Remember stops issued before the proxy
+    # thread has published its loop, and invalidate any pending restart.
+    _lifecycle_version += 1
+    _stop_requested.set()
+    handle = _async_stop
+    if handle:
+        loop, stop_ev = handle
+        try:
+            loop.call_soon_threadsafe(stop_ev.set)
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
+    return _proxy_thread, _lifecycle_version
 
 
 def stop_proxy() -> None:
-    global _proxy_thread, _async_stop
-    if _async_stop:
-        loop, stop_ev = _async_stop
-        loop.call_soon_threadsafe(stop_ev.set)
-        if _proxy_thread:
-            _proxy_thread.join(timeout=5)
-            if _proxy_thread.is_alive():
-                log.warning(
-                    "Proxy thread did not stop within timeout; "
-                    "port may still be in use"
-                )
-    _proxy_thread = None
-    log.info("Proxy stopped")
+    global _proxy_thread
+    with _lifecycle_lock:
+        previous, _ = _request_proxy_stop()
+    if previous:
+        previous.join(timeout=5)
+    with _lifecycle_lock:
+        # Keep a thread that is still cleaning up, so start_proxy() and the
+        # next restart see it instead of starting a second proxy beside it
+        if _proxy_thread is previous and previous and not previous.is_alive():
+            _proxy_thread = None
+        if previous and previous.is_alive():
+            log.warning("Proxy thread did not stop within timeout; "
+                        "port may still be in use")
+            return
+        log.info("Proxy stopped")
 
 
 def restart_proxy(cfg: dict, on_error: Callable[[str], None]) -> None:
-    log.info("Restarting proxy...")
-    stop_proxy()
+    with _lifecycle_lock:
+        log.info("Restarting proxy...")
+        previous, version = _request_proxy_stop()
+    # The old run still owns shared pools and the stop handle. Wait outside
+    # the lock so stopping or exiting can supersede this restart.
+    if previous and previous.is_alive():
+        previous.join()
     time.sleep(1.0)
-    start_proxy(cfg, on_error)
+    _start_proxy_if_current(cfg, on_error, version)
 
 
 def tg_proxy_url(cfg: dict) -> str:
@@ -423,38 +500,56 @@ def check_ipv6_warning(show_info: Callable[[str, str], None]) -> None:
 
 # update check
 
+def check_update_async(
+    cfg: dict,
+    is_exiting: Callable[[], bool],
+    on_update: Callable[[str, str], None],
+) -> None:
+    """Check the latest release in the background.
+
+    on_update(version, release_page_url) is called from the worker thread
+    when a newer version is available.
+    """
+    if not cfg.get("check_updates", True):
+        return
+
+    def _work() -> None:
+        time.sleep(1.5)
+        if is_exiting():
+            return
+        try:
+            from utils.update_check import RELEASES_PAGE_URL, get_status, run_check
+
+            run_check(__version__)
+            st = get_status()
+            if not st.get("has_update") or is_exiting():
+                return
+            on_update(
+                st.get("latest") or "?",
+                (st.get("html_url") or "").strip() or RELEASES_PAGE_URL,
+            )
+        except Exception as exc:
+            log.warning("Update check failed: %s", repr(exc))
+
+    threading.Thread(target=_work, daemon=True, name="update-check").start()
+
 
 def maybe_notify_update(
     cfg: dict,
     is_exiting: Callable[[], bool],
     ask_open: Callable[[str, str], bool],
 ) -> None:
-    if not cfg.get("check_updates", True):
-        return
+    """Check for updates and offer to open the release page."""
+    def _on_update(version: str, url: str) -> None:
+        import webbrowser
 
-    def _work():
-        time.sleep(1.5)
-        if is_exiting():
-            return
-        try:
-            from utils.update_check import RELEASES_PAGE_URL, get_status, run_check
-            import webbrowser
+        if ask_open(
+            f"Доступна новая версия: {version}\n\nОткрыть страницу релиза в браузере?",
+            "TG WS Proxy - обновление",
+        ):
+            webbrowser.open(url)
 
-            run_check(__version__)
-            st = get_status()
-            if not st.get("has_update"):
-                return
-            url = (st.get("html_url") or "").strip() or RELEASES_PAGE_URL
-            ver = st.get("latest") or "?"
-            if ask_open(
-                f"Доступна новая версия: {ver}\n\nОткрыть страницу релиза в браузере?",
-                "TG WS Proxy - обновление",
-            ):
-                webbrowser.open(url)
-        except Exception as exc:
-            log.warning("Update check failed: %s", repr(exc))
-
-    threading.Thread(target=_work, daemon=True, name="update-check").start()
+    check_update_async(cfg, is_exiting, _on_update)
 
 
 # common bootstrap

@@ -18,6 +18,7 @@ except locale.Error:
     os.environ.setdefault("LC_ALL", "C")
 
 from proxy import get_link_host
+from utils.update_check import relaunch_env
 from utils.tray_common import (
     APP_NAME,
     DEFAULT_CONFIG,
@@ -555,6 +556,37 @@ def get_app_class():
             win.present()
 
     return TgWsProxyApp
+
+
+def _show_error(msg: str) -> None:
+    # Module-level error reporting used before the GTK app is up (for
+    # example by _restart_after_update). The running app reports errors
+    # through show_error_from_thread instead.
+    log.error("%s", msg)
+
+
+def _restart_after_update() -> None:
+    # Relaunch the freshly installed binary with the same arguments after
+    # an in-place update, mirroring upstream. On launch failure the running
+    # proxy is recovered instead of exiting.
+    from utils.linux_update import exe_path
+
+    stop_proxy()
+    release_lock()
+    exe = str(exe_path())
+    try:
+        subprocess.Popen(
+            [exe, *sys.argv[1:]], env=relaunch_env(),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+    except OSError as exc:
+        log.error("Failed to launch updated binary: %s", exc)
+        if acquire_lock():
+            start_proxy(_config, _show_error)
+        _show_error(f"Не удалось запустить обновлённый бинарник: {exc}")
+        return
+    os._exit(0)
 
 
 def _real_main() -> None:

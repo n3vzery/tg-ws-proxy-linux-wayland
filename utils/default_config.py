@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict
+from copy import deepcopy
 
 _TRAY_DEFAULTS: Dict[str, Any] = {
     "port": 1443,
@@ -16,14 +17,18 @@ _TRAY_DEFAULTS: Dict[str, Any] = {
     "buf_kb": 256,
     "pool_size": 4,
     "cfproxy": True,
+    "h2": True,
+    "cfproxy_user_domain_enabled": False,
     "cfproxy_user_domain": [],
+    "cfproxy_worker_enabled": False,
     "cfproxy_worker_domain": [],
-    "ws_keepalive_interval": 30,
+    "force_test_dc": False,
+    "no_secure": False,
     "autostart": False,
 }
 
 
 def default_tray_config() -> Dict[str, Any]:
-    cfg = dict(_TRAY_DEFAULTS)
+    cfg = deepcopy(_TRAY_DEFAULTS)
     cfg["secret"] = os.urandom(16).hex()
     return cfg

@@ -3,9 +3,13 @@
 import os
 import glob
 
+import certifi
+
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 block_cipher = None
+
+certifi_cafile = certifi.where()
 
 # Collect gi (PyGObject) submodules and data
 gi_hiddenimports = collect_submodules('gi')
@@ -27,6 +31,9 @@ a = Analysis(
     binaries=[],
     datas=gi_datas + typelib_datas,
     hiddenimports=[
+        'httpx',
+        'h2',
+        'certifi',
         'pystray',
         'pystray._appindicator',
         'gi',
@@ -66,6 +73,9 @@ a = Analysis(
 icon_path = os.path.join(os.path.dirname(SPEC), os.pardir, 'icon.png')
 if os.path.exists(icon_path):
     a.datas += [('icon.png', icon_path, 'DATA')]
+
+# Bundle the certifi CA bundle where httpx looks for it
+a.datas += [('certifi/cacert.pem', certifi_cafile, 'DATA')]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
