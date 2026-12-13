@@ -1,69 +1,38 @@
 # TG WS Proxy - Linux / Wayland
 
-**Версия 1.12.0**, форк [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) с нативным **GTK4 / Adwaita** интерфейсом и поддержкой **Wayland**.
+[![License](https://img.shields.io/github/license/n3vzery/tg-ws-proxy-linux-wayland?style=flat)](LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/n3vzery/tg-ws-proxy-linux-wayland/build.yml?style=flat&label=CI)](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/actions/workflows/build.yml)
 
-Локальный MTProto-прокси для Telegram Desktop. Перенаправляет трафик через WebSocket (TLS) к датацентрам Telegram. Данные остаются зашифрованными, сторонние серверы не нужны.
+Version 1.12.0. A local MTProto proxy for Telegram Desktop on Linux, forked from [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) with a native GTK4/Adwaita interface and Wayland support. It forwards Telegram traffic over WebSocket (TLS) to Telegram datacenters, so no third-party proxy server is involved and the traffic stays encrypted end to end.
 
-```
-Telegram Desktop → MTProto Proxy (127.0.0.1:1443) → WebSocket → Telegram DC
-```
-
-## Чем отличается от оригинала
-
-| | Оригинал | Этот форк |
-|---|---|---|
-| UI | CustomTkinter | **GTK4 + Adwaita** |
-| Трей | AppIndicator (GTK3) | **pystray** (отдельный процесс) |
-| Wayland | частично | **полная поддержка** |
-| Платформы | Win / macOS / Linux | **только Linux** |
-
-Ядро прокси синхронизировано с upstream **v1.12.0**: CF Worker, пул WebSocket, SNI fronting, улучшенный fallback, HTTP/2 через Cloudflare.
-
-## Скачать
-
-Готовые сборки на [странице релизов](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/releases):
-
-- **`TgWsProxy_linux_amd64`**: бинарник для x86_64 (любой дистрибутив)
-- **`TgWsProxy_linux_amd64.deb`**: пакет для Debian / Ubuntu
-
-```bash
-chmod +x TgWsProxy_linux_amd64
-./TgWsProxy_linux_amd64
+```text
+Telegram Desktop -> MTProto proxy (127.0.0.1:1443) -> WebSocket -> Telegram DC
 ```
 
-### Arch / CachyOS
+**Contents**
 
-Пакеты в AUR: [tg-ws-proxy-bin](https://aur.archlinux.org/packages/tg-ws-proxy-bin), [tg-ws-proxy-git](https://aur.archlinux.org/packages/tg-ws-proxy-git)
+- [Download](#download)
+- [Connect Telegram Desktop](#connect-telegram-desktop)
+- [Features](#features)
+- [Differences from upstream](#differences-from-upstream)
+- [Configuration](#configuration)
+- [Run from source](#run-from-source)
+- [Docker](#docker)
+- [Troubleshooting](#troubleshooting)
+- [Build the release binary](#build-the-release-binary)
+- [Contributing](#contributing)
+- [Acknowledgments](#acknowledgments)
+- [License](#license)
 
-```bash
-paru -S tg-ws-proxy-bin
-```
+## Download
 
-## Быстрый старт
+Release builds are on the [releases page](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/releases):
 
-1. Запустите приложение, оно появится в **системном трее**
-2. При первом запуске откроется окно с инструкцией
-3. Подключите Telegram:
+| File | For |
+|---|---|
+| `TgWsProxy_linux_amd64` | x86_64 binary, any distribution |
+| `TgWsProxy_linux_amd64.deb` | Debian / Ubuntu package |
 
-**Автоматически:** ПКМ по иконке в трее → **«Открыть в Telegram»**
-
-**Вручную:** Telegram → Настройки → Продвинутые → Тип подключения → Прокси → MTProto:
-- Сервер: `127.0.0.1`
-- Порт: `1443`
-- Secret: из настроек приложения (с префиксом `dd`)
-
-### Меню трея
-
-- **Открыть в Telegram**: настроить прокси через `tg://proxy`
-- **Скопировать ссылку**
-- **Перезапустить прокси**
-- **Настройки...**: GUI-редактор конфигурации
-- **Открыть логи**
-- **Выход**
-
-## Системные зависимости
-
-Для бинарника из релиза нужны только системные библиотеки:
+The release binary needs the system GTK libraries:
 
 ```bash
 # Arch / CachyOS
@@ -73,9 +42,78 @@ sudo pacman -S gtk4 libadwaita libappindicator-gtk3
 sudo apt install libgtk-4-1 libadwaita-1-0 libayatana-appindicator3-1
 ```
 
-## Установка из исходников
+Then run it:
 
-### Tray-приложение (GTK4)
+```bash
+chmod +x TgWsProxy_linux_amd64
+./TgWsProxy_linux_amd64
+```
+
+The app lives in the system tray. On first launch it also opens a setup window. The tray menu and settings window are in Russian.
+
+Arch and CachyOS users can install from the AUR instead: [tg-ws-proxy-bin](https://aur.archlinux.org/packages/tg-ws-proxy-bin) or [tg-ws-proxy-git](https://aur.archlinux.org/packages/tg-ws-proxy-git).
+
+```bash
+paru -S tg-ws-proxy-bin
+```
+
+## Connect Telegram Desktop
+
+Right-click the tray icon and pick the first menu item ("Open in Telegram"). It hands Telegram a `tg://proxy` link with the host, port and secret already filled in.
+
+To set it up by hand, go to Telegram Settings, Advanced, Connection type, Proxy, MTProto, and enter:
+
+- Server: `127.0.0.1`
+- Port: `1443`
+- Secret: the value from the app settings, with the `dd` prefix
+
+The rest of the tray menu copies the proxy link, restarts the proxy, opens the settings editor, opens the log file, and quits the app.
+
+## Features
+
+- GTK4/Adwaita settings window, tray icon in a separate process via pystray
+- Full Wayland support, Linux only
+- Proxy core synced with upstream v1.12.0: Cloudflare Worker fallback, WebSocket connection pool, SNI fronting, HTTP/2 through Cloudflare
+- One-click proxy setup in Telegram through a `tg://proxy` link
+- Optional autostart on login through XDG autostart
+- Update check against this repository's GitHub releases on startup, can be turned off in settings
+- Headless mode: the proxy core also runs as a plain CLI, and in Docker
+
+## Differences from upstream
+
+| | Upstream | This fork |
+|---|---|---|
+| UI | CustomTkinter | GTK4 + Adwaita |
+| Tray | AppIndicator (GTK3) | pystray, separate process |
+| Wayland | Partial | Full support |
+| Platforms | Windows / macOS / Linux | Linux only |
+
+## Configuration
+
+Settings live in `~/.config/TgWsProxy/config.json` (or `$XDG_CONFIG_HOME/TgWsProxy/config.json`). The settings window edits the same file. Defaults on a fresh install:
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 1443,
+  "secret": "generated on first run",
+  "dc_ip": ["2:149.154.167.220", "4:149.154.167.220"],
+  "cfproxy": true,
+  "h2": true,
+  "cfproxy_user_domain": [],
+  "cfproxy_worker_domain": [],
+  "force_test_dc": false,
+  "no_secure": false,
+  "check_updates": true,
+  "autostart": false
+}
+```
+
+Logs go to `~/.config/TgWsProxy/proxy.log`. Set `check_updates` to `false` to stop the startup request to the GitHub releases API.
+
+## Run from source
+
+Requires Python 3.9 or newer plus the system GTK stack:
 
 ```bash
 # Arch / CachyOS
@@ -90,50 +128,14 @@ pip install -e .
 tg-ws-proxy-tray-linux
 ```
 
-### Только прокси (без GUI)
+Proxy only, no GUI:
 
 ```bash
 pip install -e .
 tg-ws-proxy --port 1443 --host 127.0.0.1
 ```
 
-### Сборка бинарника
-
-```bash
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install . "pyinstaller>=6.21.0"
-.venv/bin/pyinstaller packaging/linux.spec --noconfirm
-# результат: dist/TgWsProxy
-```
-
-## Не грузит фото / видео?
-
-В настройках прокси (DC → IP) оставьте только `4:149.154.167.220`. Если не помогло, очистите поле полностью.
-
-Подробнее про CF-прокси: [docs/CfProxy.md](docs/CfProxy.md)
-
-## Конфигурация
-
-Файл: `~/.config/TgWsProxy/config.json`
-
-```json
-{
-  "host": "127.0.0.1",
-  "port": 1443,
-  "secret": "...",
-  "dc_ip": ["2:149.154.167.220", "4:149.154.167.220"],
-  "cfproxy": true,
-  "h2": true,
-  "cfproxy_user_domain": [],
-  "cfproxy_worker_domain": [],
-  "force_test_dc": false,
-  "no_secure": false,
-  "check_updates": true,
-  "autostart": false
-}
-```
-
-Логи: `~/.config/TgWsProxy/proxy.log`
+The CLI takes `--secret` (32 hex characters, generated when omitted), `--dc-ip DC:IP` (repeatable), `--cfproxy-domain`, `--cfproxy-worker-domain`, `--no-cfproxy`, `--no-h2`, `--fake-tls-domain`, `--log-file` and `--verbose`. Run `tg-ws-proxy --help` for the full list with defaults.
 
 ## Docker
 
@@ -142,17 +144,34 @@ docker build -t tg-ws-proxy .
 docker run -p 1443:1443 tg-ws-proxy
 ```
 
-Подробнее: переменные `TG_WS_PROXY_HOST`, `TG_WS_PROXY_PORT`, `TG_WS_PROXY_SECRET`, `TG_WS_PROXY_CF_WORKER` в [Dockerfile](Dockerfile).
+The container runs the headless proxy. `TG_WS_PROXY_HOST`, `TG_WS_PROXY_PORT`, `TG_WS_PROXY_SECRET`, `TG_WS_PROXY_DC_IPS` and `TG_WS_PROXY_CF_WORKER` configure it; see the [Dockerfile](Dockerfile) for the full set.
 
-## Автоматическая сборка
+## Troubleshooting
 
-GitHub Actions workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) собирает бинарник и `.deb` при ручном запуске.
+Photos or videos not loading: in the proxy settings (DC to IP mapping), keep only `4:149.154.167.220`. If that does not help, clear the field completely.
 
-## Благодарности
+Cloudflare proxy setup, including running your own domain: [docs/CfProxy.md](docs/CfProxy.md).
 
-- Оригинальный проект: [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
-- Поддержать автора форка: [docs/Funding.md](docs/Funding.md)
+## Build the release binary
 
-## Лицензия
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install . "pyinstaller==6.22.3"
+.venv/bin/pyinstaller packaging/linux.spec --noconfirm
+# result: dist/TgWsProxy
+```
+
+The GitHub Actions workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the binary and the `.deb` package. It runs on manual dispatch only, not on push.
+
+## Contributing
+
+Bug reports go to [GitHub Issues](https://github.com/n3vzery/tg-ws-proxy-linux-wayland/issues).
+
+## Acknowledgments
+
+- Original project: [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy)
+- Support the fork author: [docs/Funding.md](docs/Funding.md)
+
+## License
 
 [MIT](LICENSE)
